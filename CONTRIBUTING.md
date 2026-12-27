@@ -25,6 +25,7 @@ crates/ferroreport-cli/  `ferroreport` command and HTTP server
 bindings/wasm/           JavaScript package (npm), WebAssembly
 bindings/python/         Python package (PyPI)
 bindings/java/           Java package (Maven Central)
+bindings/dotnet/         .NET library (not on NuGet yet)
 editors/vscode/          VS Code extension for `.ferro`
 site/                    website, documentation and the visual designer (site/designer/)
 fixtures/<name>/         report.jrxml, data.json, params.json (optional), expected.json; fonts.txt

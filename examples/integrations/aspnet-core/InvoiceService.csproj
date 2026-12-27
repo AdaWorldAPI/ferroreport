@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Example.Invoices</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../bindings/dotnet/src/Ferroreport/Ferroreport.csproj" />
+    <Content Include="reports/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

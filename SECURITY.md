@@ -22,10 +22,11 @@ and what stays the operator's job.
   `Renderer::register_font`) and font extensions (`jasperreports_extension.properties`, read by
   `Renderer::load_font_extensions` in `crates/ferroreport/src/lib.rs`), `--db` connections and
   credentials, and signing keys and certificates (`--sign-key`, `--sign-cert`).
-- **The binary and its release files.** When the Java library downloads an engine binary on first
+- **The binary and its release files.** When the Java or the .NET library downloads an engine binary on first
   run, it fetches over HTTPS and verifies the archive against the release's `SHA256SUMS`
   (`bindings/java/src/main/java/io/github/cristianencarnacion/ferroreport/Binary.java`; disable
-  with `-Dferroreport.download=false`).
+  with `-Dferroreport.download=false`; `bindings/dotnet/src/Ferroreport/Binary.cs`; disable with
+  `FERROREPORT_DOWNLOAD=0`).
 
 ### Not trusted
 

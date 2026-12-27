@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- The version of the library, and of the engine it downloads when none is installed. Only here. -->
+    <Version>1.12.0</Version>
+    <!-- Not `Ferroreport`: a namespace with the name of the class in it would hide the class. -->
+    <RootNamespace>CristianEncarnacion.Ferroreport</RootNamespace>
+    <AssemblyName>Ferroreport</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors Condition="'$(GITHUB_ACTIONS)' == 'true'">true</TreatWarningsAsErrors>
+    <AnalysisLevel>8.0-recommended</AnalysisLevel>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>Ferroreport</PackageId>
+    <Title>ferroreport</Title>
+    <Authors>Cristian Encarnacion</Authors>
+    <Copyright>Copyright (c) Cristian Encarnacion</Copyright>
+    <Description>Report engine for .NET and JasperReports alternative: renders JasperReports JRXML templates (6 and 7) to PDF, Excel (XLSX), Word (DOCX), PowerPoint (PPTX), ODS, ODT, CSV and HTML in milliseconds, without a JVM. No package dependencies; rows stream from a DbDataReader or any IEnumerable, so a report can be larger than memory.</Description>
+    <PackageTags>report;reporting;jasperreports;jrxml;pdf;excel;xlsx;docx;pptx;ods;odt;csv;invoice</PackageTags>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://cristianencarnacion.github.io/ferroreport/</PackageProjectUrl>
+    <PackageReleaseNotes>https://github.com/cristianEncarnacion/ferroreport/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <RepositoryUrl>https://github.com/cristianEncarnacion/ferroreport</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Ferroreport.Tests" />
+  </ItemGroup>
+
+</Project>

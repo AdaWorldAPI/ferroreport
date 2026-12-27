@@ -21,7 +21,7 @@ Where the rows come from:
 
 - JSON: an array of objects or one object per line, keys matching the template's `<field>` names; nested arrays feed subreports, tables and lists (`new JRMapCollectionDataSource($F{lines})` or `((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")`). Files can be larger than memory: rows are read as needed and pages written as finished.
 - SQL databases: the template's own query, its subreports' and its subdatasets' queries run on PostgreSQL, MySQL and MariaDB, SQL Server or SQLite, with a JDBC-style URL if you like (`jdbc:postgresql://...`). The database is given by the CLI (`--db`), the HTTP server (`serve --db`) and the Rust library (`Renderer::connection`).
-- Your code: the JavaScript, Python and Java packages take rows from you (any iterable, a Python cursor or generator, a Java `ResultSet` read row by row).
+- Your code: the JavaScript, Python, Java and .NET libraries take rows from you (any iterable, a Python cursor or generator, a Java `ResultSet` or a .NET `DbDataReader` read row by row).
 
 What it does not do (by design or not yet):
 
@@ -73,6 +73,15 @@ Ferroreport reports = Ferroreport.local();
 byte[] pdf = reports.template(Path.of("invoice.jrxml")).rows(lines).param("CUSTOMER", "Caribe").render();
 // A query straight to a file, in constant memory:
 reports.template(Path.of("sales.jrxml")).rows(resultSet).renderTo(Path.of("sales.pdf"));
+```
+
+C# / .NET (.NET 8+, no dependencies; not on NuGet yet: reference `bindings/dotnet/src/Ferroreport/Ferroreport.csproj` from the repository or `dotnet pack` it; namespace `CristianEncarnacion.Ferroreport`):
+
+```csharp
+var reports = Ferroreport.Local();
+byte[] pdf = await reports.Template("invoice.jrxml").Rows(lines).Param("CUSTOMER", "Caribe").RenderAsync();
+// A query (DbDataReader) straight to a file, in constant memory:
+await reports.Template("sales.jrxml").Rows(reader).RenderToAsync("sales.pdf");
 ```
 
 Any language over HTTP (Docker image `ghcr.io/cristianencarnacion/ferroreport`):

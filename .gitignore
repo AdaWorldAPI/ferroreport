@@ -5,6 +5,10 @@
 !site/examples/*/jasper.pdf
 __pycache__/
 bindings/java/target/
+bindings/dotnet/**/bin/
+bindings/dotnet/**/obj/
+examples/integrations/aspnet-core/bin/
+examples/integrations/aspnet-core/obj/
 /fuzz/target
 /fuzz/corpus
 /fuzz/artifacts

@@ -56,6 +56,7 @@
       <a href="#js">JavaScript</a>
       <a href="#python">Python</a>
       <a href="#java">Java</a>
+      <a href="#dotnet">C# / .NET</a>
       <a href="#rust">Rust</a>
       <b>Reportes</b>
       <a href="#resources">Imágenes, subreportes y plantillas de estilos</a>
@@ -115,6 +116,7 @@ curl -X POST localhost:8080/render/invoice -H 'Content-Type: application/json' \
         <tr><td>JavaScript</td><td><code>npm install ferroreport</code></td></tr>
         <tr><td>Python</td><td><code>pip install ferroreport</code></td></tr>
         <tr><td>Java</td><td>Maven Central: <code>io.github.cristianencarnacion:ferroreport</code> (<a href="#java">detalles</a>)</td></tr>
+        <tr><td>C# / .NET</td><td>Todavía no está en NuGet: desde el repositorio (<a href="#dotnet">detalles</a>)</td></tr>
         <tr><td>Rust</td><td><code>cargo add ferroreport</code></td></tr>
       </table>
       <p class="note">El paquete de npm, el de PyPI, la librería de Java en Maven Central, los crates de Rust, los binarios y la imagen Docker ya están disponibles.</p>
@@ -555,12 +557,16 @@ curl -X POST 'localhost:8080/render/invoice?format=xlsx' \
 <pre data-lang="java">// Java: usa la <a href="#java">librería de Java</a>, que también habla con este servidor
 Ferroreport reports = Ferroreport.server(URI.create("http://localhost:8080"), "change-me");
 byte[] pdf = reports.named("invoice").rows(lines).param("CUSTOMER", "Caribe").render();</pre>
-<pre data-lang="csharp">// C#
+<pre data-lang="csharp">// C#: usa la <a href="#dotnet">librería de .NET</a>, que también habla con este servidor
+var reports = Ferroreport.Server(new Uri("http://localhost:8080"), "change-me");
+byte[] pdf = await reports.Named("invoice").Rows(lines).Param("CUSTOMER", "Caribe").RenderAsync();
+
+// o solo con lo que trae el framework
 using var http = new HttpClient();
 http.DefaultRequestHeaders.Authorization = new("Bearer", "change-me");
 var response = await http.PostAsJsonAsync("http://localhost:8080/render/invoice", new { data = rows, @params = parameters });
 response.EnsureSuccessStatusCode();
-byte[] pdf = await response.Content.ReadAsByteArrayAsync();</pre>
+byte[] same = await response.Content.ReadAsByteArrayAsync();</pre>
 <pre data-lang="php">// PHP
 $ch = curl_init("http://localhost:8080/render/invoice");
 curl_setopt_array($ch, [
@@ -751,6 +757,40 @@ StreamingOutput body = out -&gt; reports.template(Path.of("reports/invoice.jrxml
       </table>
       <p>En un contenedor, copia el motor dentro de la imagen para que no se descargue nada al correr:
         <code>COPY --from=ghcr.io/cristianencarnacion/ferroreport /ferroreport /usr/local/bin/ferroreport</code>.</p>
+
+      <h2 id="dotnet">C# / .NET</h2>
+      <p>Una librería sin dependencias, para .NET 8 y posteriores, con el mismo diseño que la de Java: corre el motor nativo y le pasa las
+        filas a medida que se leen. <b>Todavía no está en NuGet</b>: referencia su proyecto desde el repositorio, o haz el paquete con
+        <code>dotnet pack</code> (<a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/bindings/dotnet/README.md#install">cómo</a>).</p>
+<pre data-lang="csharp">using CristianEncarnacion.Ferroreport;
+
+var reports = Ferroreport.Local();
+
+byte[] pdf = await reports.Template("reports/invoice.jrxml")
+    .Rows(lines)                                  // List&lt;Dictionary&lt;string, object?&gt;&gt;, o cualquier IEnumerable de ellos
+    .Param("CUSTOMER", "Distribuidora Caribe")
+    .Locale("es_DO")
+    .RenderAsync();
+
+// Una consulta directo a un archivo, en memoria constante
+await using DbDataReader sales = await command.ExecuteReaderAsync();
+await reports.Template("reports/sales.jrxml")
+    .Rows(sales)
+    .MaxPages(50_000).Timeout(TimeSpan.FromMinutes(2))
+    .RenderToAsync("sales.pdf", cancellationToken);   // .xlsx, .docx, .pptx, .ods, .odt, .csv y .html funcionan igual
+
+// ASP.NET Core: el PDF va directo a la respuesta; si el cliente se va, el reporte se detiene
+await reports.Template("reports/invoice.jrxml").Rows(lines).RenderToAsync(http.Response.Body, http.RequestAborted);</pre>
+      <table>
+        <tr><th>Llamada</th><th>Qué hace</th></tr>
+        <tr><td><code>Ferroreport.Local()</code>, <code>Local(path)</code></td><td>El motor en esta máquina. Se busca con <code>FERROREPORT_BIN</code>, después en el <code>PATH</code>, y si no, se descarga una vez de los releases del proyecto y se verifica contra su lista SHA-256 (<code>FERROREPORT_DOWNLOAD=0</code> lo prohíbe)</td></tr>
+        <tr><td><code>Ferroreport.Server(uri, token)</code></td><td>Una instancia de <code>ferroreport serve</code>. Las filas se le envían una por línea a medida que se leen, y la respuesta es el documento entero o una excepción</td></tr>
+        <tr><td class="long"><code>.Template(path)</code>, <code>.Source(jrxml)</code>, <code>.Named(name)</code></td><td>Un reporte desde un archivo, desde texto JRXML, o por el nombre con que lo conoce un servidor</td></tr>
+        <tr><td><code>.Rows(IEnumerable)</code>, <code>.Rows(DbDataReader)</code></td><td>Las filas, leídas de a una: diccionarios de nombre de campo a valor (los diccionarios y listas anidados alimentan subreportes y tablas), o las columnas de una consulta</td></tr>
+        <tr><td class="long"><code>.Param</code>, <code>.Params</code>, <code>.Locale</code>, <code>.Now</code>, <code>.Format</code>, <code>.Resources</code>, <code>.MaxPages</code>, <code>.MaxRows</code>, <code>.Timeout</code>, <code>.CsvSafe</code>, <code>.XlsxNumbers</code>, <code>.Tagged</code>, <code>.PdfA</code>, <code>.Attach</code>, <code>.Password</code>, <code>.Permissions</code></td><td>Parámetros, límites y opciones, como en Java</td></tr>
+        <tr><td class="long"><code>.RenderAsync()</code>, <code>.RenderToAsync(path)</code>, <code>.RenderToAsync(stream)</code></td><td>El documento como bytes, como un archivo escrito página por página (si falla no queda nada), o en un stream a medida que se hace. Todos aceptan un <code>CancellationToken</code>, que detiene el motor</td></tr>
+        <tr><td><code>FerroreportException</code></td><td>Se lanza con el mensaje del motor cuando un reporte no se puede generar</td></tr>
+      </table>
 
       <h2 id="rust">Rust</h2>
 <pre data-lang="rust">use ferroreport::Renderer;

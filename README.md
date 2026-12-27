@@ -73,8 +73,8 @@ JRXML and accessible by default. Against JasperReports itself it is about **200Ã
   a JasperReports project step by step: scriptlets, `.jasper` files, the Java call, data
   sources and exports.
 - **Use it from any language.** Packages for JavaScript (Node.js, Deno, Bun, browsers), Python
-  and Java, a Rust library, a CLI, and an HTTP API in a Docker image for everything else (C#,
-  PHP, Go, Ruby...).
+  and Java, a .NET library (not on NuGet yet), a Rust library, a CLI, and an HTTP API in a Docker
+  image for everything else (PHP, Go, Ruby...).
 
 ## Use it from your language
 
@@ -119,7 +119,16 @@ byte[] pdf = reports.template(Path.of("invoice.jrxml")).rows(lines).param("CUSTO
 reports.template(Path.of("sales.jrxml")).rows(resultSet).renderTo(Path.of("sales.pdf"));
 ```
 
-**Any language, over HTTP** (C#, PHP, Go, Ruby...):
+**C# / .NET** (.NET 8+; not on NuGet yet: [reference the project or pack it yourself](bindings/dotnet/README.md#install); [runnable ASP.NET Core invoice example](examples/integrations/aspnet-core)):
+
+```csharp
+var reports = Ferroreport.Local();
+byte[] pdf = await reports.Template("invoice.jrxml").Rows(lines).Param("CUSTOMER", "Caribe").RenderAsync();
+// A query (DbDataReader) straight to a file, in constant memory:
+await reports.Template("sales.jrxml").Rows(reader).RenderToAsync("sales.pdf");
+```
+
+**Any language, over HTTP** (PHP, Go, Ruby...):
 
 ```bash
 docker run -p 8080:8080 -v "$PWD/templates:/templates" -e FERROREPORT_TEMPLATES=/templates \

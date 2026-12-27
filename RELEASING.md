@@ -2,7 +2,9 @@
 
 1. Update `version` in `Cargo.toml` (workspace), `crates/ferroreport-cli/Cargo.toml` (the
    `ferroreport` dependency), `bindings/wasm/package.json`, and for Java `bindings/java/pom.xml`
-   and `Ferroreport.VERSION` (the engine release the Java library downloads). Then the version
+   and `Ferroreport.VERSION` (the engine release the Java library downloads), and for .NET
+   `<Version>` in `bindings/dotnet/src/Ferroreport/Ferroreport.csproj` (its only place, and the
+   engine release that library downloads). Then the version
    people read, which `grep -rn '1\.2\.0' README*.md bindings/*/README.md site/` lists (put
    the old version in): the status line of both READMEs, the Maven coordinates in the READMEs,
    `site/docs.html`, `site/migrate.html` and the Java snippet of `site/index.html` (each also
