@@ -242,11 +242,14 @@ impl Renderer {
     }
 
     /// Fills a report that ignores pagination into one page as tall as its content, and
-    /// writes it in `format`.
-    fn render_unpaged<W: std::io::Write>(
+    /// writes it in `format`. With rows that can be read again (`again`), a long spreadsheet is
+    /// written as it is filled, in a second pass; other formats take the whole page (a CSV and an
+    /// HTML page, only what they write of it).
+    fn render_unpaged<'a, W: std::io::Write>(
         &mut self,
         report: &Report,
-        rows: RowIter,
+        rows: &mut dyn FnMut() -> Result<RowIter<'a>>,
+        again: bool,
         mut params: HashMap<String, Value>,
         format: Format,
         mut out: W,
@@ -260,22 +263,100 @@ impl Renderer {
             false => (std::borrow::Cow::Borrowed(report), Default::default()),
         };
         let report = &*prepared;
-        let tall = pagination::unpaged(report);
-        let mut count = 0;
-        let rows = rows.inspect(|_| count += 1);
-        let mut doc =
-            fill::fill_rows(&tall, Box::new(rows), params.clone(), &mut self.fonts, &mut self.images, &env, self.limits)?;
-        pagination::trim(&mut doc, report);
-        doc.office = self.office_settings(&doc.office, &params);
-        doc.office.paper_height = Some(report.page_height);
-        let (bytes, pages) = if flows {
-            let margins = Some((report.margins.top, report.margins.bottom));
-            docx_flow::write_docx(&doc, &self.fonts, docx_flow::Setup { margins, plan, filled: None })?
-        } else {
-            (self.export(&doc, format)?, doc.pages.len())
+        let mut office = self.office_settings(&report.office, &params);
+        office.paper_height = Some(report.page_height);
+        let limits = self.limits;
+        let mut fill = |r: &mut Renderer, sink: &mut dyn PageSink| {
+            let rows = rows()?;
+            fill::fill_unpaged_to(report, rows, params.clone(), &mut r.fonts, &mut r.images, &env, limits, sink)
         };
-        out.write_all(&bytes).and_then(|_| out.flush()).map_err(|e| Error::Io(e.to_string()))?;
-        Ok(FillStats { pages, rows: count })
+        let keep = || pagination::Keep::up_to(if again { xlsx::KEEP_ITEMS } else { usize::MAX });
+        let (stats, kept, mut sheet) = match format {
+            Format::Csv => {
+                let mut sink = csv::CsvStream::new(out, report.page_width, 0.0, self.csv.clone());
+                let (stats, _) = fill(self, &mut sink)?;
+                sink.finish()?;
+                return Ok(stats);
+            }
+            Format::Xlsx | Format::Ods => {
+                let columns = xlsx::XlsxColumns::for_report(&office, report.page_height);
+                let mut first = xlsx::FirstPass::new(columns, keep());
+                let (stats, height) = fill(self, &mut first)?;
+                let (columns, kept) = first.done();
+                let page = (report.page_width, height, report.landscape);
+                let sheet = self.sheet(out, columns, report, &office, page, kept.is_some(), format, &mut fill)?;
+                (stats, kept, sheet)
+            }
+            Format::Html => {
+                let mut sink = html::HtmlStream::new(out, &report.name, report.page_width, 0.0, self.html.clone())?;
+                let (stats, _) = fill(self, &mut sink)?;
+                sink.finish()?;
+                return Ok(stats);
+            }
+            _ => {
+                let mut kept = pagination::Kept::default();
+                let (stats, height) = fill(self, &mut kept)?;
+                let doc = PrintDocument {
+                    name: report.name.clone(),
+                    page_width: report.page_width,
+                    page_height: height,
+                    landscape: report.landscape,
+                    pdf: report.pdf.clone(),
+                    office,
+                    pages: pagination::join(kept.strips),
+                };
+                let (bytes, pages) = if flows {
+                    let margins = Some((report.margins.top, report.margins.bottom));
+                    docx_flow::write_docx(&doc, &self.fonts, docx_flow::Setup { margins, plan, filled: None })?
+                } else {
+                    (self.export(&doc, format)?, doc.pages.len())
+                };
+                out.write_all(&bytes).and_then(|_| out.flush()).map_err(|e| Error::Io(e.to_string()))?;
+                return Ok(FillStats { pages, ..stats });
+            }
+        };
+        match kept {
+            Some(pages) => sheet.add_all(pages, &self.fonts)?,
+            None => {
+                fill(self, &mut sheet)?;
+            }
+        }
+        sheet.finish()?;
+        Ok(stats)
+    }
+
+    /// The sheet of a report whose columns are known, ready for its pages. A large OpenDocument
+    /// one (`kept`: its pages are not in memory) is filled once more first, for its styles.
+    #[allow(clippy::too_many_arguments)]
+    fn sheet<W: std::io::Write, T>(
+        &mut self,
+        out: W,
+        columns: xlsx::XlsxColumns,
+        report: &Report,
+        office: &office::OfficeSettings,
+        page: (f32, f32, bool),
+        kept: bool,
+        format: Format,
+        fill: &mut dyn FnMut(&mut Renderer, &mut dyn PageSink) -> Result<T>,
+    ) -> Result<Sheet<W>> {
+        let (w, h, landscape) = page;
+        let options = self.xlsx.clone();
+        Ok(match (format, kept) {
+            (Format::Ods, true) => {
+                Sheet::Ods(Box::new(ods::OdsStream::new(out, columns, &report.name, w, h, landscape, options)?))
+            }
+            (Format::Ods, false) => {
+                // The styles of the sheet, from a pass that keeps nothing, so that its rows can
+                // be written as they are made in the next.
+                let mut measure = ods::OdsStream::measuring(out, columns.clone(), &report.name, page, options.clone())?;
+                fill(self, &mut measure)?;
+                let (styles, out) = measure.into_styles()?;
+                Sheet::Ods(Box::new(ods::OdsStream::streamed(out, columns, &report.name, page, options, styles)?))
+            }
+            _ => {
+                Sheet::Xlsx(Box::new(xlsx::XlsxStream::new(out, columns, &report.name, w, h, landscape, options)?.office(office)))
+            }
+        })
     }
 
     /// Whether `report` is filled as one page, in `format`.
@@ -492,9 +573,8 @@ impl Renderer {
         let mut params = self.with_locale(report, params);
         let mut doc = if !fill::is_book(report) && pagination::ignores_pagination(report, &params, false) {
             params.insert(pagination::IGNORE_PAGINATION_PARAMETER.into(), Value::Bool(true));
-            let tall = pagination::unpaged(report);
-            let mut doc = fill::fill_slice(&tall, records, params.clone(), &mut self.fonts, &mut self.images, &env, self.limits)?;
-            pagination::trim(&mut doc, report);
+            let mut doc =
+                fill::fill_unpaged(report, records, params.clone(), &mut self.fonts, &mut self.images, &env, self.limits)?;
             doc.office.paper_height = Some(report.page_height);
             doc
         } else {
@@ -551,7 +631,9 @@ impl Renderer {
     ) -> Result<FillStats> {
         let params = self.with_locale(report, params);
         if self.is_unpaged(report, &params, format) {
-            return self.render_unpaged(report, rows, params, format, out);
+            let mut rows = Some(rows);
+            let mut once = || rows.take().ok_or_else(|| Error::Data("the rows can only be read once".into()));
+            return self.render_unpaged(report, &mut once, false, params, format, out);
         }
         let env = self.env(report);
         let office = self.office_settings(&report.office, &params);
@@ -684,7 +766,7 @@ impl Renderer {
         let env = self.env(report);
         let params = self.with_locale(report, params);
         if self.is_unpaged(report, &params, format) {
-            return self.render_unpaged(report, rows()?, params, format, out);
+            return self.render_unpaged(report, rows, true, params, format, out);
         }
         let office = self.office_settings(&report.office, &params);
         let page = (report.page_width, report.page_height, report.landscape);
@@ -709,45 +791,22 @@ impl Renderer {
         if !matches!(format, Format::Xlsx | Format::Ods) || fill::is_book(report) {
             return self.render_to(report, rows()?, params, format, out);
         }
-        let mut first = xlsx::FirstPass::new();
-        let stats =
-            fill::fill_to(report, rows()?, params.clone(), &mut self.fonts, &mut self.images, &env, self.limits, &mut first)?;
-        let (columns, kept) = first.done();
-        let (w, h, landscape) = page;
-        let mut sheet: Sheet<W> = match (format, &kept) {
-            (Format::Ods, Some(_)) => {
-                Sheet::Ods(Box::new(ods::OdsStream::new(out, columns, &report.name, w, h, landscape, self.xlsx.clone())?))
-            }
-            (Format::Ods, None) => {
-                // The styles of the sheet, from a pass that keeps nothing, so that its rows can
-                // be written as they are made in the next.
-                let mut measure = ods::OdsStream::measuring(out, columns.clone(), &report.name, page, self.xlsx.clone())?;
-                fill::fill_to(
-                    report,
-                    rows()?,
-                    params.clone(),
-                    &mut self.fonts,
-                    &mut self.images,
-                    &env,
-                    self.limits,
-                    &mut measure,
-                )?;
-                let (styles, out) = measure.into_styles()?;
-                Sheet::Ods(Box::new(ods::OdsStream::streamed(out, columns, &report.name, page, self.xlsx.clone(), styles)?))
-            }
-            _ => Sheet::Xlsx(Box::new(
-                xlsx::XlsxStream::new(out, columns, &report.name, w, h, landscape, self.xlsx.clone())?.office(&office),
-            )),
+        let limits = self.limits;
+        let mut fill = |r: &mut Renderer, sink: &mut dyn PageSink| {
+            fill::fill_to(report, rows()?, params.clone(), &mut r.fonts, &mut r.images, &env, limits, sink)
         };
+        let columns = xlsx::XlsxColumns::for_report(&office, report.page_height);
+        let mut first = xlsx::FirstPass::new(columns, pagination::Keep::up_to(xlsx::KEEP_ITEMS));
+        let stats = fill(self, &mut first)?;
+        let (columns, kept) = first.done();
+        let mut sheet = self.sheet(out, columns, report, &office, page, kept.is_some(), format, &mut fill)?;
         let stats = match kept {
             // A report that fits in memory is written from the pages of the first pass.
             Some(pages) => {
-                for page in &pages {
-                    sheet.add(&page.items, &self.fonts)?;
-                }
+                sheet.add_all(pages, &self.fonts)?;
                 stats
             }
-            None => fill::fill_to(report, rows()?, params, &mut self.fonts, &mut self.images, &env, self.limits, &mut sheet)?,
+            None => fill(self, &mut sheet)?,
         };
         sheet.finish()?;
         Ok(stats)
@@ -916,11 +975,22 @@ enum Sheet<W: std::io::Write> {
 }
 
 impl<W: std::io::Write> Sheet<W> {
-    fn add(&mut self, items: &[print::PrintItem], fonts: &FontSet) -> Result<()> {
+    fn sink(&mut self) -> &mut dyn PageSink {
         match self {
-            Sheet::Xlsx(s) => s.add(items, fonts),
-            Sheet::Ods(s) => s.add(items, fonts),
+            Sheet::Xlsx(s) => s.as_mut(),
+            Sheet::Ods(s) => s.as_mut(),
         }
+    }
+
+    /// Writes the pages kept from the first pass.
+    fn add_all(&mut self, pages: pagination::KeptPages, fonts: &FontSet) -> Result<()> {
+        for (page, height) in pages {
+            match height {
+                Some(height) => self.strip(page, height, fonts)?,
+                None => self.page(page, fonts)?,
+            }
+        }
+        Ok(())
     }
 
     fn finish(self) -> Result<W> {
@@ -933,7 +1003,11 @@ impl<W: std::io::Write> Sheet<W> {
 
 impl<W: std::io::Write> PageSink for Sheet<W> {
     fn page(&mut self, page: print::PrintPage, fonts: &FontSet) -> Result<()> {
-        self.add(&page.items, fonts)
+        self.sink().page(page, fonts)
+    }
+
+    fn strip(&mut self, page: print::PrintPage, height: f32, fonts: &FontSet) -> Result<()> {
+        self.sink().strip(page, height, fonts)
     }
 }
 

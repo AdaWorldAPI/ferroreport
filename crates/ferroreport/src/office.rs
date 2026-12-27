@@ -36,8 +36,14 @@ pub const PPTX_TABLE: &str = "ferroreport.export.pptx.table";
 pub const PPTX_THEME_PREFIX: &str = "ferroreport.export.pptx.theme.";
 /// Element property: the cell holds this formula (without `=`) instead of the text.
 pub const XLS_FORMULA: &str = "net.sf.jasperreports.export.xls.formula";
+/// Report property: with `false`, formulas are written without the value the report gives their
+/// cell. LibreOffice shows the stored values of a workbook when it opens it, and calculates only
+/// the formulas without one; Excel calculates them all either way. Programs that read workbooks
+/// without calculating find no value in those cells.
+pub const XLS_FORMULA_VALUES: &str = "ferroreport.export.xls.formula.values";
 /// Element property: the autofilter starts (`Start`), ends (`End`) or starts and ends
-/// (`Both`) at the element's cell.
+/// (`Both`) at the element's cell. It goes down to the last row of the detail, or to the row of an
+/// end under its headings.
 pub const XLS_AUTO_FILTER: &str = "net.sf.jasperreports.export.xls.auto.filter";
 /// Report property: the first row that scrolls (from 1); the rows above it are frozen.
 pub const XLS_FREEZE_ROW: &str = "net.sf.jasperreports.export.xls.freeze.row";
@@ -414,6 +420,32 @@ impl ElementHints {
             safe: false,
             property: false,
         });
+    }
+}
+
+/// What [`CellHints::formula`] starts with when its cell is written without a value
+/// ([`XLS_FORMULA_VALUES`]).
+const NO_VALUE: char = '\u{0}';
+
+/// Marks the formula of an element as one written without a value: its fixed one, and the one
+/// its expression gives (see [`evaluated`]).
+pub(crate) fn without_value(hints: &mut ElementHints) {
+    if hints.formula.is_some() || hints.fixed.formula.is_some() {
+        hints.fixed.formula = Some(format!("{NO_VALUE}{}", hints.fixed.formula.take().unwrap_or_default()));
+    }
+}
+
+/// The formula an element's expression gives, marked as its `fixed` one is.
+pub(crate) fn evaluated(fixed: Option<&str>, v: &str) -> Option<String> {
+    let f = formula(v)?;
+    Some(if fixed.is_some_and(|f| f.starts_with(NO_VALUE)) { format!("{NO_VALUE}{f}") } else { f })
+}
+
+/// A formula as it is written, and whether the value of its cell goes with it.
+pub(crate) fn written(formula: &str) -> (&str, bool) {
+    match formula.strip_prefix(NO_VALUE) {
+        Some(f) => (f, false),
+        None => (formula, true),
     }
 }
 

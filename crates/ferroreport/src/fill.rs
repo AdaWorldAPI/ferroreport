@@ -418,6 +418,13 @@ pub trait PageSink {
     /// The next page of the document.
     fn page(&mut self, page: PrintPage, fonts: &FontSet) -> Result<()>;
 
+    /// The next strip, `height` points tall, of the one page of a report filled without
+    /// pagination (see [`crate::pagination`]). Only the crate's own sinks are given strips.
+    #[doc(hidden)]
+    fn strip(&mut self, page: PrintPage, _height: f32, fonts: &FontSet) -> Result<()> {
+        self.page(page, fonts)
+    }
+
     /// A value computed after its page was delivered ("page 3 of 240"), drawn on top of
     /// page number `page` (from 0). Only called when [`PageSink::accepts_late`] is true.
     fn late(&mut self, _page: usize, _item: PrintItem, _fonts: &FontSet) -> Result<()> {
@@ -502,6 +509,8 @@ struct DeferredText {
     tag: Option<Tag>,
     /// What the text asks of the Office exports.
     hints: Option<Arc<crate::office::ElementHints>>,
+    /// The text is part of a row of data (see [`crate::print::mark_data`]).
+    data: bool,
     /// A text field with style property expressions evaluated with its value: the element (see
     /// [`later_style`]), whose background and borders are drawn then too, and which of the three
     /// this item draws.
@@ -946,7 +955,7 @@ fn hinted(
     if let Some(e) = hints.formula() {
         cell.formula = match eval(e, scope, env)? {
             Value::Null => None,
-            v => crate::office::formula(&v.to_java_string()),
+            v => crate::office::evaluated(cell.formula.as_deref(), &v.to_java_string()),
         };
     }
     if let PrintItem::Cell(info, _) = &mut item {
@@ -1555,6 +1564,7 @@ fn plain_text_item(
             text: l.text,
             shaped,
             paragraph: None,
+            data: false,
         });
     }
     let f = &te.style.font;
@@ -2706,6 +2716,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     auto: None,
                     tag: el.tag,
                     hints: el.hints.clone(),
+                    data: false,
                     styled: Some(Box::new(((**el).clone(), part))),
                 };
                 let (time, group) = match &te.content {
@@ -2764,6 +2775,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 auto: None,
                                 tag: el.tag,
                                 hints: el.hints.clone(),
+                                data: false,
                                 styled: later.then(|| Box::new(((**el).clone(), StyledPart::Text))),
                             }),
                         });
@@ -2981,6 +2993,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 auto: None,
                                 tag: None,
                                 hints: None,
+                                data: false,
                                 styled: None,
                             };
                             out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(later) });
@@ -3039,6 +3052,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             auto: None,
                             tag: None,
                             hints: None,
+                            data: false,
                             styled: None,
                         }),
                     });
@@ -5069,6 +5083,25 @@ struct Filler<'a> {
     /// A subreport filled a page at a time (see [`fill_paged`]): its pages as tall as the room
     /// the report it is in gives it, its footers right below its content.
     sub: Option<SubPages>,
+    /// A report filled without pagination: the strips of its one page (see
+    /// [`crate::pagination`]).
+    strips: Option<Strips>,
+    /// The report has an Excel autofilter: the texts of its detail bands are marked as the rows
+    /// of data it filters.
+    filters: bool,
+}
+
+/// The page of a report filled without pagination, in strips: `Filler::pages` holds them, each
+/// with positions from its own top, so that they stay exact however long the page is.
+#[derive(Default)]
+struct Strips {
+    /// The heights of the strips in `Filler::pages`, but the last, still being filled.
+    heights: std::collections::VecDeque<f32>,
+    /// The height of the strips closed so far.
+    above: f64,
+    /// How tall the strip being filled has to be to look for its end again, when something in it
+    /// reached below the last place it could have ended.
+    wait: f32,
 }
 
 /// What a subreport filled a page at a time (see [`fill_paged`]) knows of its pages.
@@ -5821,22 +5854,104 @@ impl<'a> Filler<'a> {
             n += 1;
         }
         for page in self.pages.drain(..n) {
-            sink.page(page, self.fonts)?;
+            match &mut self.strips {
+                Some(s) => sink.strip(page, s.heights.pop_front().unwrap_or_default(), self.fonts)?,
+                None => sink.page(page, self.fonts)?,
+            }
         }
         self.page_base += n;
         Ok(())
     }
 
-    fn document(self) -> PrintDocument {
-        PrintDocument {
+    fn document(mut self) -> PrintDocument {
+        let mut doc = PrintDocument {
             name: self.report.name.clone(),
             page_width: self.report.page_width,
             page_height: self.report.page_height,
             landscape: self.report.landscape,
             pdf: self.report.pdf.clone(),
             office: self.report.office.clone(),
-            pages: self.pages,
+            pages: Vec::new(),
+        };
+        match self.close_strips() {
+            Some(height) => {
+                let heights = self.strips.map(|s| s.heights).unwrap_or_default();
+                doc.page_height = height;
+                doc.pages = crate::pagination::join(self.pages.into_iter().zip(heights));
+            }
+            None => doc.pages = self.pages,
         }
+        doc
+    }
+
+    /// Without pagination: starts a new strip of the page when the one being filled is tall
+    /// enough, right where the first element of `next`, the band about to be printed, starts.
+    /// An element starts there anyway, so the grid of a spreadsheet is cut in the same rows as
+    /// with the whole page at once.
+    fn next_strip(&mut self, next: &BandLayout) -> Result<()> {
+        use crate::pagination::{edges, STRIP_HEIGHT};
+        let Some(wait) = self.strips.as_ref().map(|s| s.wait) else { return Ok(()) };
+        if self.offset_y < STRIP_HEIGHT.max(wait) {
+            return Ok(());
+        }
+        // A sink that only draws needs no care: a drawing may go past the end of its strip.
+        let grid = !self.images.skip_cells;
+        let of = |l: &Laid| l.deferred.as_ref().map_or_else(|| edges(&l.item), |d| Some((d.y, d.y + d.h)));
+        let top = if grid { next.items.iter().filter_map(of).map(|(top, _)| top).fold(f32::INFINITY, f32::min) } else { 0.0 };
+        if !(top.is_finite() && top >= 0.0) {
+            return Ok(());
+        }
+        let at = self.offset_y + top;
+        let cut = (at + 1e-3).floor();
+        // Not where an edge would be rounded to another point, unless the strip is getting long.
+        if grid && at - cut > 2e-3 && self.offset_y < 4.0 * STRIP_HEIGHT {
+            return Ok(());
+        }
+        let local = self.pages.len() - 1;
+        let page = self.page_base + local;
+        let above = |bottom: f32| bottom <= at + 1e-3;
+        let clear = !grid
+            || self.pages[local].items.iter().filter_map(edges).all(|(_, b)| above(b))
+                && [&self.pending, &self.pending_final]
+                    .into_iter()
+                    .all(|list| list.iter().rev().take_while(|p| p.page >= page).all(|p| above(p.text.y + p.text.h)));
+        if !clear {
+            if let Some(s) = &mut self.strips {
+                s.wait = self.offset_y + STRIP_HEIGHT;
+            }
+            return Ok(());
+        }
+        if let Some(s) = &mut self.strips {
+            s.wait = 0.0;
+            s.heights.push_back(cut);
+            s.above += cut as f64;
+        }
+        self.flush_pages(false)?;
+        check_time(self.images)?;
+        self.pages.push(PrintPage::default());
+        self.offset_y -= cut;
+        Ok(())
+    }
+
+    /// Without pagination, at the end of the report: ends the last strip under what was
+    /// printed, with the bottom margin (JasperReports' `usedPageHeight`), and gives the height of
+    /// the page. `None` for a report with pages.
+    fn close_strips(&mut self) -> Option<f32> {
+        let margins = &self.report.margins;
+        let s = self.strips.as_mut()?;
+        let empty = margins.top + margins.bottom;
+        if self.page_base + self.pages.len() == 0 {
+            return Some(empty);
+        }
+        if s.heights.len() < self.pages.len() {
+            let mut last = self.offset_y + margins.bottom;
+            if s.above == 0.0 {
+                last = last.max(empty);
+            }
+            s.heights.push_back(last);
+            s.above += last as f64;
+        }
+        Some(s.above as f32)
     }
 
     fn page_footer_band(&self, last: bool) -> Option<&'a Band> {
@@ -6083,6 +6198,34 @@ impl<'a> Filler<'a> {
             }
             return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
         }
+        if self.strips.is_some() {
+            // Without pagination (`fillColumnFooter` and `fillPageFooter` with
+            // `ignorePagination`): the column footers right under the content, side by side in a
+            // report filled across, then the page footer.
+            self.end_row();
+            let mut h: f32 = 0.0;
+            if let Some(cf) = &r.column_footer {
+                for c in 0..if r.horizontal { r.column_count.max(1) } else { 1 } {
+                    self.column = c;
+                    if let Some(l) = self.layout_footer(cf, mode)? {
+                        h = h.max(l.height);
+                        self.in_column = true;
+                        self.emit(l, self.offset_y);
+                        self.in_column = false;
+                    }
+                }
+                self.column = 0;
+            }
+            self.offset_y += h;
+            if let Some(pf) = footer {
+                if let Some(l) = self.layout_footer(pf, mode)? {
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
+                }
+            }
+            return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
+        }
         let pf_h = footer.map(|b| b.height).unwrap_or(0.0);
         if r.horizontal {
             self.end_row();
@@ -6154,7 +6297,7 @@ impl<'a> Filler<'a> {
     /// [`Filler::column_break`], the column (and page) that ends taking the values `ended`,
     /// the new one `next` (JasperReports' `evalPrevPage` and `evalNextPage`).
     fn column_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
-        if self.flow.is_some() {
+        if self.flow.is_some() || self.strips.is_some() {
             return Ok(());
         }
         // Across the columns, a new column means a new page: the columns are one row.
@@ -6207,6 +6350,10 @@ impl<'a> Filler<'a> {
         for band in &r.detail {
             let avail = fixed.then_some(band.height);
             let Some(mut l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? else { continue };
+            if self.strips.is_some() && !started && self.column == 0 {
+                self.next_strip(&l)?;
+                (top, y) = (self.offset_y, self.offset_y);
+            }
             if fixed && (self.page_used() || self.moves_on_from_empty()) && y + band.height > self.body_limit() + 1e-3 {
                 self.in_column = false;
                 let column = self.column;
@@ -6233,7 +6380,7 @@ impl<'a> Filler<'a> {
             // The next band goes below the designed height of this one, even when blank
             // lines were removed from it (fillFixedBand, which does not let it shrink).
             let h = if fixed { band.height } else { l.height };
-            self.emit(l, y);
+            self.emit_body(l, y, band);
             y += h;
             started = true;
             self.page_has_content = true;
@@ -6267,7 +6414,7 @@ impl<'a> Filler<'a> {
     /// [`Filler::page_break`], the page that ends taking the values `ended`, the new one
     /// `next` (see [`Filler::column_break_to`]).
     fn page_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
-        if self.flow.is_some() {
+        if self.flow.is_some() || self.strips.is_some() {
             return Ok(());
         }
         self.row = None;
@@ -6284,6 +6431,22 @@ impl<'a> Filler<'a> {
         let printed = self.page_headers();
         self.reprint_mode = Values::Committed;
         printed
+    }
+
+    /// Puts (part of) a body band on the page. The texts of a detail band under an autofilter are
+    /// marked as rows of data, which it ends with.
+    fn emit_body(&mut self, mut layout: BandLayout, y: f32, band: &Band) {
+        if self.filters && self.report.detail.iter().any(|b| std::ptr::eq(b, band)) {
+            for laid in &mut layout.items {
+                match &mut laid.deferred {
+                    Some(d) => d.data = true,
+                    None => {
+                        crate::print::mark_data(&mut laid.item);
+                    }
+                }
+            }
+        }
+        self.emit(layout, y);
     }
 
     /// Prints a body band. When it does not fit, it either moves to the next page or, like
@@ -6308,6 +6471,7 @@ impl<'a> Filler<'a> {
                 }
             }
         }
+        self.next_strip(&first)?;
         let mut elements: Vec<Element> = band.elements.clone();
         let mut design_h = band.height;
         let mut layout = Some(first);
@@ -6319,7 +6483,7 @@ impl<'a> Filler<'a> {
             };
             if full.height <= space + 1e-3 {
                 let (y, h, brk, col_brk) = (self.offset_y, full.height, full.has_break, full.has_column_break);
-                self.emit(full, y);
+                self.emit_body(full, y, band);
                 self.offset_y += h;
                 self.page_has_content = true;
                 self.ended_old = mode == Values::Old;
@@ -6359,7 +6523,7 @@ impl<'a> Filler<'a> {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
-                self.emit(full, y);
+                self.emit_body(full, y, band);
                 self.offset_y += h;
                 self.page_has_content = true;
                 self.ended_old = mode == Values::Old;
@@ -6367,7 +6531,7 @@ impl<'a> Filler<'a> {
             }
             let breaks = part.has_break || part.has_column_break;
             let y = self.offset_y;
-            self.emit(part, y);
+            self.emit_body(part, y, band);
             self.offset_y = self.body_limit();
             self.page_has_content = true;
             self.ended_old = mode == Values::Old;
@@ -6473,8 +6637,11 @@ impl<'a> Filler<'a> {
         self.held = false;
         let record = self.rows.record(mode);
         let vars = self.ctx_vars(mode).to_vec();
-        let total_pages = (self.page_base + self.pages.len()) as i32;
+        // The strips of a report without pagination are one page.
+        let one = self.strips.is_some();
+        let total_pages = if one { 1 } else { (self.page_base + self.pages.len()) as i32 };
         for p in ready {
+            let page = if one { 0 } else { p.page as i32 };
             let (record, vars) = match &p.text.auto {
                 Some(auto) => (auto.record.as_ref(), &auto.vars),
                 None => (record, &vars),
@@ -6489,12 +6656,11 @@ impl<'a> Filler<'a> {
                 column_number: self.column as i32 + 1,
                 // A subreport's pages are not the master's: its master values stay null.
                 master: (p.text.group.as_deref() == Some(MASTER_EVALUATION) && self.flow.is_none()).then(|| {
-                    book::master_pages(&self.params)
-                        .map_or((p.page as i32 + 1, total_pages), |(first, total)| (first + p.page as i32 + 1, total))
+                    book::master_pages(&self.params).map_or((page + 1, total_pages), |(first, total)| (first + page + 1, total))
                 }),
             };
             let d = &p.text;
-            let item = match &d.what {
+            let mut item = match &d.what {
                 Deferred::Text(_) if d.styled.is_some() => {
                     let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
                     if let Some(styled) = later_style(&el).cloned() {
@@ -6579,6 +6745,9 @@ impl<'a> Filler<'a> {
                     }
                 },
             };
+            if d.data {
+                crate::print::mark_data(&mut item);
+            }
             if p.page >= self.page_base {
                 self.pages[p.page - self.page_base].items[p.item] = item;
             } else if let Some(sink) = self.sink.as_deref_mut() {
@@ -6834,7 +7003,8 @@ impl<'a> Filler<'a> {
         self.increment_charts(|i| *i == crate::chart::Increment::Report, Values::Committed)?;
         // A subreport filled a page at a time (`sub`) has no fixed page height: its footers
         // follow its content, so its summary is placed below.
-        if self.flow.is_none() && self.sub.is_none() && !r.horizontal {
+        // Without pagination too.
+        if self.flow.is_none() && self.sub.is_none() && self.strips.is_none() && !r.horizontal {
             self.summary_paged()?;
             return self.resolve_pending(|_| true, Values::Committed);
         }
@@ -6863,6 +7033,7 @@ impl<'a> Filler<'a> {
                                 }
                             }
                         }
+                        self.next_strip(&l)?;
                         let (y, h) = (self.offset_y, l.height);
                         self.emit(l, y);
                         self.offset_y += h;
@@ -7452,6 +7623,79 @@ pub fn fill_to(
     Ok(FillStats { pages: filler.page_base, rows: filler.rows.count })
 }
 
+/// Fills a report that ignores pagination: one page as tall as its content, handed to `sink` in
+/// strips (see [`crate::pagination`]) so that memory stays flat however long it is. Gives what was
+/// filled and the height of the page.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fill_unpaged_to(
+    report: &Report,
+    rows: RowIter,
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    limits: Limits,
+    sink: &mut dyn PageSink,
+) -> Result<(FillStats, f32)> {
+    images.runs = 0;
+    images.rows_read = 0;
+    fonts.clear_paragraphs();
+    images.skip_cells = !sink.wants_cells();
+    images.deadline = limits.deadline();
+    let open = crate::pagination::unpaged(report);
+    let mut filler = new_filler(&open, Rows::new(rows, &open), params, fonts, images, env)?;
+    filler.limits = limits;
+    filler.strips = Some(Strips::default());
+    filler.sink = Some(sink);
+    filler.run()?;
+    let height = filler.close_strips().unwrap_or_default();
+    filler.flush_pages(true)?;
+    Ok((FillStats { pages: filler.page_base.min(1), rows: filler.rows.count }, height))
+}
+
+/// Like [`fill_slice`], for a report that ignores pagination: a document of one page.
+pub(crate) fn fill_unpaged(
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    limits: Limits,
+) -> Result<PrintDocument> {
+    images.runs = 0;
+    images.rows_read = 0;
+    fonts.clear_paragraphs();
+    images.skip_cells = false;
+    images.deadline = limits.deadline();
+    let open = crate::pagination::unpaged(report);
+    let mut filler = new_filler(&open, Rows::from_slice(records, &open), params, fonts, images, env)?;
+    filler.limits = limits;
+    filler.strips = Some(Strips::default());
+    filler.run()?;
+    Ok(filler.document())
+}
+
+/// Whether an element of a band of `report` starts an Excel autofilter
+/// ([`crate::office::XLS_AUTO_FILTER`]).
+fn has_filter(report: &Report) -> bool {
+    use crate::office::FilterEdge;
+    fn any(elements: &[Element]) -> bool {
+        elements.iter().any(|e| {
+            let edge = e.hints.as_ref().and_then(|h| h.fixed.auto_filter);
+            matches!(edge, Some(FilterEdge::Start | FilterEdge::Both))
+                || matches!(&e.kind, ElementKind::Frame { children, .. } if any(children))
+        })
+    }
+    let r = report;
+    [&r.title, &r.page_header, &r.column_header]
+        .into_iter()
+        .flatten()
+        .chain(r.groups.iter().flat_map(|g| &g.header))
+        .chain(&r.detail)
+        .any(|b| any(&b.elements))
+}
+
 /// Fills a subreport without pagination: its bands as segments, its final variables and its
 /// values evaluated later.
 fn fill_flow(
@@ -7954,6 +8198,8 @@ fn new_filler<'a>(
         summary_alone: false,
         paging: FlowPaging::default(),
         sub: None,
+        strips: None,
+        filters: report.detail.iter().any(|b| !b.elements.is_empty()) && has_filter(report),
     })
 }
 

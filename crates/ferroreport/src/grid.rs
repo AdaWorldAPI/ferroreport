@@ -27,6 +27,8 @@ pub(crate) struct Node<'a> {
     pub paragraph: Option<&'a crate::paragraph::TextParagraph>,
     /// The item that draws a text, with its lines.
     pub drawn: Option<&'a PrintItem>,
+    /// A text of a row of data ([`crate::print::mark_data`]).
+    pub data: bool,
 }
 
 #[derive(Debug)]
@@ -72,6 +74,7 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
                     what: What::Text(c),
                     paragraph: crate::print::text_paragraph(&items[i]).map(|p| &**p),
                     drawn,
+                    data: crate::print::is_data(&items[i]),
                 });
                 i += 1;
             }
@@ -87,6 +90,7 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
                     what: What::Shape(e, children, drawn),
                     paragraph: None,
                     drawn: None,
+                    data: false,
                 });
                 i = end;
             }
@@ -226,6 +230,27 @@ pub(crate) fn row_cuts(nodes: &[Node<'_>], height: i32, nature: Nature) -> Cuts 
     let mut rows = Cuts::with(&[0, height]);
     add_rows(nodes, nature, &mut rows);
     rows
+}
+
+/// How many rows [`layout`] cuts a page into, without laying it out.
+pub(crate) fn row_count(nodes: &[Node<'_>], height: i32, nature: Nature) -> usize {
+    fn add(nodes: &[Node<'_>], nature: Nature, edges: &mut Vec<i32>) {
+        for n in nodes.iter().filter(|n| n.exported(nature)) {
+            let (top, bottom) = (n.y, n.y + n.h);
+            // The texts of one row, one after the other, have the same edges.
+            if !edges.ends_with(&[top, bottom]) {
+                edges.extend([top, bottom]);
+            }
+            if let Some((_, children)) = n.children() {
+                add(children, nature, edges);
+            }
+        }
+    }
+    let mut edges = vec![0, height];
+    add(nodes, nature, &mut edges);
+    edges.sort_unstable();
+    edges.dedup();
+    edges.len() - 1
 }
 
 /// Lays a page out on the shared column cuts (marking the columns elements start in).

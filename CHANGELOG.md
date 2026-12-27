@@ -80,6 +80,34 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   - `pages` (`render_document`, `renderDocument`, the CLI) is an estimate of Word's pages from the
     heights of what is written, instead of always 1 (#308).
   - Numbered lists start from the number the report prints (each started from 1).
+- **Excel, beyond the first page** (#303): `freeze.row.edge` and `freeze.column.edge` freeze the
+  panes at the first element that asks for it on any page, not only on the first one.
+  `auto.fit.column` measures texts with the metrics of their font instead of counting characters,
+  and texts over several columns widen the columns they cover until they fit. LibreOffice shows
+  the value stored with a formula instead of calculating it: the report property
+  `ferroreport.export.xls.formula.values="false"` writes formulas without one, so it calculates
+  them (Excel does either way).
+- **The autofilter ends at the last row of data** (#309): totals, group footers after the last row
+  and page footers are left out, so sorting does not move them and `SUBTOTAL` can be used in them.
+  A filter `End` under the headings (on a field of the detail, as in JasperReports, or on a total)
+  is the last row of the range. It used to go down to the last row of the sheet.
+- **Reports without pages, of any length** (#305): `isIgnorePagination` had a limit of 8,000,000
+  points (about 500,000 rows), after which the report was cut into pages, and positions rounded to
+  half a point near it. There is no limit now. Excel and ODS are written as they are filled (long
+  reports read their rows twice, ODS three times, as with pages) and CSV and HTML keep only their
+  text in memory: 500,000 rows peak at 120 MB in XLSX and 62 MB in CSV. PDF, Word, PowerPoint and
+  ODT, and report books, still hold the whole page.
+- **Report books honor `isIgnorePagination`** (#305) and `IS_IGNORE_PAGINATION`: each part is one page
+  as tall as its content, unless the part is given the parameter as `false`; a part whose report has
+  the attribute does so in any book.
+- Reports without pages follow JasperReports in what they did not: page and column breaks, groups
+  that start a page or column, and titles and summaries on pages of their own are ignored (they
+  made more pages), and the footers go under the last band's own height, not right under its last
+  text, so the page can be a few points taller than in 1.11.0. Fixtures 101 and 102 compare both
+  with JasperReports.
+- A PDF417 barcode with `minColumns="0"` no longer stops the render with a panic.
+- Rust: `XlsxColumns::for_pages(height)` finds frozen panes on every page for code that makes the two
+  passes itself; `pagination::UNPAGED_HEIGHT` is no longer a limit, nor used.
 
 ## 1.11.0
 

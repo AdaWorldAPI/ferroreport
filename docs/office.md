@@ -30,14 +30,15 @@ these. The names are constants of `ferroreport::office`.
 | `ferroreport.export.pptx.theme.font.major`, `.font.minor` | report | PPTX | The theme's title and body fonts |
 | `ferroreport.export.pptx.theme.name`, `.background` | report | PPTX | The theme's name and the master's background color |
 | `net.sf.jasperreports.export.xls.formula` | text | XLSX | The cell's formula, without `=`; a `<propertyExpression>` is evaluated with the element |
-| `net.sf.jasperreports.export.xls.auto.filter` | text | XLSX | `Start`, `End` or `Both`: the autofilter's first and last columns, from that row down to the last |
-| `net.sf.jasperreports.export.xls.freeze.row.edge` | text | XLSX | `Top` or `Bottom`: the rows above or including the element's are frozen (first page) |
-| `net.sf.jasperreports.export.xls.freeze.column.edge` | text | XLSX | `Left` or `Right`: the columns before or including the element's are frozen (first page) |
+| `ferroreport.export.xls.formula.values` | report | XLSX | `false`: formulas are written without the value the report gives their cell. Excel calculates every formula when it opens the file; LibreOffice, by default, shows the stored value and calculates only the formulas that have none. Programs that read the file without calculating find those cells empty |
+| `net.sf.jasperreports.export.xls.auto.filter` | text | XLSX | `Start`, `End` or `Both`: the autofilter's first and last columns, from that row down to the last row of the detail (totals are left out). An `End` under the row of the headings, on a detail field for example, is the last row too. Without a detail or such an `End`, down to the last row of the sheet |
+| `net.sf.jasperreports.export.xls.freeze.row.edge` | text | XLSX | `Top` or `Bottom`: the rows above or including the element's are frozen; the first element that asks, on any page. Everything above it is frozen, so it is meant for headings near the top |
+| `net.sf.jasperreports.export.xls.freeze.column.edge` | text | XLSX | `Left` or `Right`: the columns before or including the element's are frozen; the first element that asks, on any page |
 | `net.sf.jasperreports.export.xls.freeze.row`, `.freeze.column` | report | XLSX | The first row (`3`) and column (`B`) that scroll |
-| `net.sf.jasperreports.export.xls.auto.fit.column` | report, text | XLSX | The column is as wide as its widest text |
+| `net.sf.jasperreports.export.xls.auto.fit.column` | report, text | XLSX | The column is as wide as its widest text, measured with the metrics of its font. A text over several columns widens them, in proportion, until it fits. The text is the one the report prints: a field that does not stretch is cut first |
 | `net.sf.jasperreports.export.xls.pattern` | text | XLSX | The cell's Excel number format |
 | `net.sf.jasperreports.export.xls.detect.cell.type` | report | XLSX, ODS | Numbers as numbers, with their pattern as a number format (`¤` is the currency of the report's locale: `"RD$"#,##0.00` in `es_DO`) |
-| `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content; the parameter wins |
+| `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content, with no limit; the parameter wins. In a report book, each part is one page. Excel and ODS are written as they are filled, and CSV and HTML keep only their text; other formats, and books, hold the page in memory, and past some millions of points their positions are rounded to half a point or more |
 
 ### Native PowerPoint tables
 

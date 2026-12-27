@@ -32,7 +32,12 @@
 //!   out there too), as `BookmarkHelper` does;
 //! * `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` (`evaluationTime="Master"`) count the pages
 //!   of the whole book. They are only known when every part is filled: a book whose parts
-//!   print them is filled twice, the second time with the page each part starts on.
+//!   print them is filled twice, the second time with the page each part starts on;
+//! * a book has no pages to ignore: its `isIgnorePagination` (or its `IS_IGNORE_PAGINATION`)
+//!   is what its parts take. A part given that parameter does as it says, a part whose report
+//!   has the attribute ignores pagination in any book, and the others do as the book
+//!   (`BaseReportFiller.setIgnorePagination`). Each part without pagination is one page as tall
+//!   as its content.
 
 use super::*;
 
@@ -314,6 +319,8 @@ struct Run<'p> {
     master: Option<(&'p [usize], usize)>,
     /// Some part's report prints `MASTER_CURRENT_PAGE` or `MASTER_TOTAL_PAGES`.
     uses_master: bool,
+    /// The parts ignore pagination, unless they say otherwise.
+    unpaged: bool,
     /// Parts evaluated at Report time, and at the end of each group (by group), waiting.
     at_report: Vec<(usize, &'p Element)>,
     at_group: HashMap<String, Vec<(usize, &'p Element)>>,
@@ -392,6 +399,7 @@ fn fill_once(
     collapse: bool,
     master: Option<(&[usize], usize)>,
 ) -> Result<(Vec<Page>, bool)> {
+    let unpaged = crate::pagination::ignores_pagination(report, &params, false);
     let mut f = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     f.limits = limits;
     // A book has no pages of its own: its PAGE_NUMBER stays 1.
@@ -401,6 +409,7 @@ fn fill_once(
         fills: 0,
         master,
         uses_master: false,
+        unpaged,
         at_report: Vec::new(),
         at_group: HashMap::new(),
     };
@@ -577,8 +586,12 @@ fn fill_part(f: &mut Filler, run: &mut Run, el: &Element, settings: &Settings, m
     check_time(f.images)?;
 
     let limits = f.limits;
-    let mut filler = new_filler(&part, Rows::from_slice(&records, &part), params, &mut *f.fonts, &mut *f.images, &part_env)?;
+    let open = crate::pagination::ignores_pagination(&part, &params, run.unpaged).then(|| crate::pagination::unpaged(&part));
+    params.insert(crate::pagination::IGNORE_PAGINATION_PARAMETER.into(), Value::Bool(open.is_some()));
+    let part = open.as_ref().unwrap_or(&*part);
+    let mut filler = new_filler(part, Rows::from_slice(&records, part), params, &mut *f.fonts, &mut *f.images, &part_env)?;
     filler.limits = limits;
+    filler.strips = open.is_some().then(Strips::default);
     filler.run()?;
     let returned: Vec<(usize, Calculation, Value)> = sr
         .returns

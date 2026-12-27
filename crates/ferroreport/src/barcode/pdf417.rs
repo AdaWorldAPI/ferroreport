@@ -392,7 +392,8 @@ pub fn matrix(msg: &str, o: &Options) -> Result<(Vec<Vec<bool>>, usize), String>
     // The columns and rows whose proportions come closest to the wanted ratio.
     let mut best: Option<(usize, usize)> = None;
     let mut ratio = 0.0;
-    for cols in o.min_cols..=o.max_cols {
+    // A symbol without columns is no symbol, whatever `minColumns` says.
+    for cols in o.min_cols.max(1)..=o.max_cols {
         let rows = rows_for(m, k, cols);
         if rows < o.min_rows {
             break;
@@ -541,5 +542,21 @@ mod tests {
         // A single byte inside text is shifted.
         let b = encode_high_level("ABCDEé").unwrap();
         assert!(b.contains(&SHIFT_TO_BYTE));
+    }
+
+    /// `minColumns="0"` asks for no less than one column does, instead of dividing by zero.
+    #[test]
+    fn no_columns_is_one_column() {
+        let options = |min_cols| Options {
+            min_cols,
+            max_cols: 30,
+            min_rows: 3,
+            max_rows: 90,
+            ratio: 3.0,
+            level: 0,
+            module_width: 0.352,
+            row_height: 1.056,
+        };
+        assert_eq!(matrix("0123456789", &options(0)).unwrap(), matrix("0123456789", &options(1)).unwrap());
     }
 }

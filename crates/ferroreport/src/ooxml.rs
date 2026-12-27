@@ -11,6 +11,8 @@ pub(crate) mod chart;
 #[cfg(test)]
 mod chart_tests;
 #[cfg(test)]
+mod excel_tests;
+#[cfg(test)]
 pub(crate) mod structure;
 #[cfg(test)]
 mod tests;
