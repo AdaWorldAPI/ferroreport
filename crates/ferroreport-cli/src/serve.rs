@@ -1540,6 +1540,11 @@ mod tests {
         let (status, text) = request(10, &[]);
         assert_eq!(status, 200, "{text}");
         assert!(text.ends_with("rows 10\n"), "{text}");
+        // Only the first line: a report without rows, not an error.
+        for more in [&[][..], &[("Prefer", "respond-streaming")]] {
+            let (status, text) = request(0, more);
+            assert_eq!(status, 200, "{text}");
+        }
         let (status, text) = request(50, &[]);
         assert_eq!(status, 413, "{text}");
         assert!(text.contains("the report reads more than 10 rows"), "{text}");
@@ -1549,7 +1554,7 @@ mod tests {
         let metrics = state.metrics.text(&state.spool);
         assert!(metrics.contains("\nferroreport_render_limited_total 2\n"), "{metrics}");
         assert!(metrics.contains("\nferroreport_render_errors_total 0\n"), "{metrics}");
-        assert!(metrics.contains("\nferroreport_renders_total 1\n"), "{metrics}");
+        assert!(metrics.contains("\nferroreport_renders_total 3\n"), "{metrics}");
     }
 
     #[test]

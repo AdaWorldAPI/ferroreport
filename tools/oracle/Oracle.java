@@ -141,6 +141,8 @@ public class Oracle {
             if (type == Integer.class) return v.asInt();
             if (type == Long.class) return v.asLong();
             if (type == Short.class) return (short) v.asInt();
+            if (type == Byte.class) return (byte) v.asInt();
+            if (type == java.math.BigInteger.class) return v.isIntegralNumber() ? v.bigIntegerValue() : new java.math.BigInteger(v.asText());
             if (type == Double.class) return v.asDouble();
             if (type == Float.class) return (float) v.asDouble();
             if (type == BigDecimal.class) return new BigDecimal(v.asText());
@@ -148,11 +150,24 @@ public class Oracle {
             if (type == TimeZone.class) return TimeZone.getTimeZone(v.asText());
             if (type == Locale.class) return Locale.forLanguageTag(v.asText().replace('_', '-'));
             if (Date.class.isAssignableFrom(type)) {
-                if (v.isIntegralNumber()) return new Date(v.asLong());
                 String s = v.asText();
-                SimpleDateFormat f = new SimpleDateFormat(s.length() > 10 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd");
-                f.setTimeZone(ZONE);
-                Date d = f.parse(s);
+                if (type == java.sql.Time.class) {
+                    if (v.isIntegralNumber()) return new java.sql.Time(v.asLong());
+                    java.time.LocalTime t = java.time.format.DateTimeFormatter.ISO_TIME.parse(s, java.time.LocalTime::from);
+                    return new java.sql.Time(t.atDate(java.time.LocalDate.EPOCH).atZone(ZONE.toZoneId()).toInstant().toEpochMilli());
+                }
+                if (v.isIntegralNumber()) return new Date(v.asLong());
+                Date d;
+                try {
+                    SimpleDateFormat f = new SimpleDateFormat(s.length() > 10 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd");
+                    f.setTimeZone(ZONE);
+                    d = f.parse(s);
+                } catch (java.text.ParseException e) {
+                    // With no seconds, as java.time writes them when they are zero; the date and
+                    // time are the ones written, whatever the offset, as ferroreport reads them.
+                    java.time.LocalDateTime t = java.time.format.DateTimeFormatter.ISO_DATE_TIME.parse(s, java.time.LocalDateTime::from);
+                    d = Date.from(t.atZone(ZONE.toZoneId()).toInstant());
+                }
                 if (type == java.sql.Timestamp.class) return new java.sql.Timestamp(d.getTime());
                 if (type == java.sql.Date.class) return new java.sql.Date(d.getTime());
                 return d;

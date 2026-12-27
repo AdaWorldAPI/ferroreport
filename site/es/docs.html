@@ -132,10 +132,11 @@ curl -X POST localhost:8080/render/invoice -H 'Content-Type: application/json' \
       <table>
         <tr><th>Clase del campo</th><th>El JSON que envías</th></tr>
         <tr><td><code>String</code></td><td>Un texto (los demás valores se escriben como texto)</td></tr>
-        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>Un número, o un texto con un número</td></tr>
-        <tr><td><code>BigDecimal</code></td><td>Un número o un texto. Usa un texto como <code>"185.00"</code> para conservar los dígitos exactos</td></tr>
+        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>Un número, o un texto con un número. Un <code>Long</code> conserva sus 19 dígitos. Un entero demasiado grande para la clase se recorta como lo hace Java si llega como número (así lee JasperReports el JSON), y es un error si llega como texto</td></tr>
+        <tr><td><code>BigDecimal</code>, <code>BigInteger</code></td><td>Un número o un texto. Usa un texto como <code>"185.00"</code> para conservar los dígitos exactos: un número JSON con decimales conserva 17 como máximo, y uno entero es seguro hasta 19. Caben 28 dígitos: si sobran decimales se redondean, y si sobran en la parte entera es un error</td></tr>
         <tr><td><code>Boolean</code></td><td><code>true</code> / <code>false</code>, o <code>"true"</code></td></tr>
-        <tr><td><code>Date</code>, <code>Timestamp</code>, <code>Time</code></td><td>Texto ISO-8601 (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, con o sin zona horaria) o milisegundos desde 1970 (epoch)</td></tr>
+        <tr><td><code>Date</code>, <code>Timestamp</code></td><td>Texto ISO-8601 (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, con o sin segundos, fracciones y zona horaria; la fecha y la hora se imprimen como están escritas) o milisegundos desde 1970 (epoch)</td></tr>
+        <tr><td><code>Time</code></td><td><code>"10:30"</code> o <code>"10:30:00"</code>, o lo mismo que un <code>Date</code></td></tr>
         <tr><td><code>byte[]</code> (imágenes)</td><td>Texto en base64 o un URI <code>data:</code></td></tr>
         <tr><td><code>List</code>, <code>Collection</code></td><td>Un arreglo anidado, por lo general las filas de un subreporte</td></tr>
       </table>
@@ -359,7 +360,7 @@ ferroreport serve [options]</pre>
       <h3>render</h3>
       <table>
         <tr><th>Opción</th><th>Qué hace</th></tr>
-        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Las filas: un arreglo JSON de objetos, o un objeto por línea. <code>-</code> las lee de la entrada estándar. Omítelo en reportes sin datos. El archivo se lee a medida que el reporte lo necesita, así que puede ser más grande que la memoria</td></tr>
+        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Las filas: un arreglo JSON de objetos, o un objeto por línea. <code>-</code> las lee de la entrada estándar. Una entrada vacía es un reporte sin filas. Omítelo en reportes sin datos. El archivo se lee a medida que el reporte lo necesita, así que puede ser más grande que la memoria</td></tr>
         <tr><td><code>-p, --params &lt;file.json&gt;</code></td><td>Los valores de los parámetros</td></tr>
         <tr><td><code>-o, --output &lt;file&gt;</code></td><td>El archivo de salida (por defecto: el nombre de la plantilla con <code>.pdf</code>). La extensión elige el formato: <code>.pdf</code>, <code>.xlsx</code>, <code>.docx</code>, <code>.pptx</code>, <code>.ods</code>, <code>.odt</code>, <code>.csv</code> o <code>.html</code>. <code>-</code> escribe en la salida estándar</td></tr>
         <tr><td class="long"><code>-f, --format &lt;pdf|xlsx|docx|pptx|ods|odt|csv|html&gt;</code></td><td>El formato de salida, cuando el nombre del archivo no lo dice (por ejemplo con <code>-o -</code>)</td></tr>
@@ -875,7 +876,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         <li>Donde dos elementos se enciman, gana el de arriba, como en Jasper; el otro se deja fuera.</li>
         <li>Los valores se escriben como el texto que ves en el PDF (<code>3,885.00</code>), igual que en Jasper. Con <code>--xlsx-numbers</code> en la
           línea de comandos, o <code>XlsxOptions { detect_cell_type: true }</code> en Rust, los números se escriben como números con su patrón
-          de formato, así que la hoja de cálculo los puede sumar.</li>
+          de formato, así que la hoja de cálculo los puede sumar. Excel conserva 15 dígitos de un número: deja como texto los identificadores más largos.</li>
       </ul>
       <h3>CSV</h3>
       <p>Solo se exportan los textos. Cada línea de una página donde empieza un texto pasa a ser una fila, y cada columna donde empieza un texto en esa página

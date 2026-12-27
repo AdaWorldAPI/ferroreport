@@ -10,6 +10,33 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
   byte). `tools/oracle/pom.xml` lists the jars, and `tools/compare.py --explain` names the words
   that moved.
+- **Whole numbers keep every digit.** A `java.lang.Long` above 2^53 lost its last digits
+  (9007199254740993 printed as 9007199254740992), in fields, parameters, group keys and sums; so
+  did `java.math.BigInteger`, which now holds 28 digits instead of stopping at 9223372036854775807.
+  The average of a `Long` variable divides as whole numbers, as JasperReports does.
+  `BigInteger.divide` drops the fraction.
+- The average of a `BigDecimal` variable whose sum has more than 16 digits keeps as many as the
+  sum, and a half is rounded up, as in JasperReports; it was cut to 16.
+- A number with 16 or 17 digits in the JSON (`0.30000000000000004`, as Java and JavaScript write a
+  double) could be read as the double next to it. It is now read exactly.
+- A JSON number too large for an `Integer`, `Short` or `Byte` field is narrowed as Java does, which
+  is what JasperReports prints; it stopped at the limit of an int. The same number as a string is
+  an error, and so is `"NaN"`, which gave 0.
+- A `BigDecimal` with a fraction longer than 28 digits is rounded instead of failing the report.
+- **Dates without seconds**, as Java writes them when they are zero (`2026-03-05T10:30-04:00`,
+  `2026-03-05T10:30Z`), with a zone's name after the offset or with an offset such as `-0400`, are
+  accepted in date fields, parameters and `--now`.
+- **`java.sql.Time` fields** accept `10:30`, `10:30:00` and `10:30:00.5`, with or without an offset.
+  Before, only full dates.
+- **An empty input is no rows**: `-d -` with nothing on standard input (what the Java library writes
+  for an empty list), an empty `-d` file and a Python generator that gives nothing print the
+  report's `whenNoDataType`, instead of the error "expected a JSON array of objects".
+- `SimpleDateFormat.format()` of a null date makes the expression null, as in JasperReports,
+  instead of failing the report.
+- With `--db`, a decimal parameter that is a whole number of more than 15 digits reaches SQLite and
+  SQL Server with all of them.
+- A PDF417 barcode with `minColumns="0"` is an error that says so instead of a panic.
+- Java library: a `BigInteger` larger than a long is sent with all its digits.
 
 ## 1.11.0
 

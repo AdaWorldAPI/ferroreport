@@ -37,7 +37,10 @@ final class Json {
         } else if (v instanceof Double || v instanceof Float) {
             double d = ((Number) v).doubleValue();
             out.append(Double.isFinite(d) ? v.toString() : "null");
-        } else if (v instanceof BigInteger || v instanceof Number) {
+        } else if (v instanceof BigInteger && ((BigInteger) v).bitLength() > 63) {
+            // As text, too: more digits than a JSON reader keeps in a number.
+            string(v.toString(), out);
+        } else if (v instanceof Number) {
             out.append(v.toString());
         } else if (v instanceof java.sql.Timestamp) {
             string(((java.sql.Timestamp) v).toLocalDateTime().toString(), out);

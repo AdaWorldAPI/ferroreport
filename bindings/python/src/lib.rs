@@ -111,7 +111,8 @@ fn render(
                 Ok(match &data_path {
                     Some(path) => {
                         let file = std::fs::File::open(path).map_err(|e| ferroreport::Error::Io(format!("{path}: {e}")))?;
-                        Box::new(ferroreport::JsonRows::new(&report, file))
+                        // A generator that gives no rows leaves the file empty.
+                        Box::new(ferroreport::JsonRows::new(&report, file).allow_empty())
                     }
                     None => Box::new(ferroreport::JsonRows::new(&report, data_json.as_bytes())),
                 })

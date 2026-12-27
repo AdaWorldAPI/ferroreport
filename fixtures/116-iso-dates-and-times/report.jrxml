@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="iso_dates_and_times" pageWidth="595" pageHeight="300" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="7"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" isBold="true"/>
+	<field name="note" class="java.lang.String"/>
+	<field name="at" class="java.util.Date"/>
+	<field name="stamp" class="java.sql.Timestamp"/>
+	<field name="hour" class="java.sql.Time"/>
+	<variable name="latest" class="java.sql.Time" calculation="Highest"><variableExpression><![CDATA[$F{hour}]]></variableExpression></variable>
+	<title><band height="16">
+			<staticText><reportElement style="Head" x="0" y="0" width="150" height="12"/><text><![CDATA[Written by]]></text></staticText>
+			<staticText><reportElement style="Head" x="150" y="0" width="100" height="12"/><text><![CDATA[Date]]></text></staticText>
+			<staticText><reportElement style="Head" x="250" y="0" width="125" height="12"/><text><![CDATA[Timestamp]]></text></staticText>
+			<staticText><reportElement style="Head" x="375" y="0" width="55" height="12"/><text><![CDATA[Time]]></text></staticText>
+			<staticText><reportElement style="Head" x="430" y="0" width="60" height="12"/><text><![CDATA[With a.m.]]></text></staticText>
+			<staticText><reportElement style="Head" x="490" y="0" width="65" height="12"/><text><![CDATA[No pattern]]></text></staticText>
+		</band></title>
+	<detail><band height="28">
+			<textField><reportElement x="0" y="0" width="150" height="12"/><textFieldExpression><![CDATA[$F{note}]]></textFieldExpression></textField>
+			<textField pattern="dd/MM/yyyy HH:mm:ss"><reportElement x="150" y="0" width="100" height="12"/><textFieldExpression><![CDATA[$F{at}]]></textFieldExpression></textField>
+			<textField pattern="yyyy-MM-dd HH:mm:ss"><reportElement x="250" y="0" width="125" height="12"/><textFieldExpression><![CDATA[$F{stamp}]]></textFieldExpression></textField>
+			<textField pattern="HH:mm:ss"><reportElement x="375" y="0" width="55" height="12"/><textFieldExpression><![CDATA[$F{hour}]]></textFieldExpression></textField>
+			<textField pattern="h:mm a"><reportElement x="430" y="0" width="60" height="12"/><textFieldExpression><![CDATA[$F{hour}]]></textFieldExpression></textField>
+			<textField><reportElement x="490" y="0" width="65" height="12"/><textFieldExpression><![CDATA[$F{hour}]]></textFieldExpression></textField>
+			<textField><reportElement x="150" y="12" width="100" height="12"/><textFieldExpression><![CDATA[$F{at}]]></textFieldExpression></textField>
+			<textField><reportElement x="250" y="12" width="125" height="12"/><textFieldExpression><![CDATA[new java.text.SimpleDateFormat("EEEE d MMMM, HH:mm").format($F{stamp})]]></textFieldExpression></textField>
+			<textField pattern="HH:mm:ss.SSS"><reportElement x="375" y="12" width="55" height="12"/><textFieldExpression><![CDATA[$F{hour}]]></textFieldExpression></textField>
+			<textField><reportElement x="430" y="12" width="125" height="12"/><textFieldExpression><![CDATA[new java.text.SimpleDateFormat("HH.mm").format($F{hour})]]></textFieldExpression></textField>
+		</band></detail>
+	<summary><band height="14">
+			<textField pattern="HH:mm"><reportElement x="375" y="0" width="55" height="12"/><textFieldExpression><![CDATA[$V{latest}]]></textFieldExpression></textField>
+		</band></summary>
+</jasperReport>

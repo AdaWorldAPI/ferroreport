@@ -113,6 +113,28 @@ public class FerroreportTest {
             Json.text(row));
     }
 
+    /** Values as they come from Java: identifiers of 17 digits, dates with no seconds, times; and a list with nothing in it. */
+    @Test
+    public void largeNumbersDatesAndEmptyListsArrive() throws Exception {
+        String template = "<jasperReport name=\"exact\" pageWidth=\"400\" pageHeight=\"200\" columnWidth=\"400\" leftMargin=\"0\" rightMargin=\"0\" topMargin=\"0\" bottomMargin=\"0\" whenNoDataType=\"NoDataSection\">"
+            + "<field name=\"id\" class=\"java.lang.Long\"/><field name=\"big\" class=\"java.math.BigInteger\"/><field name=\"at\" class=\"java.util.Date\"/><field name=\"hour\" class=\"java.sql.Time\"/>"
+            + "<detail><band height=\"40\"><textField><reportElement x=\"0\" y=\"0\" width=\"400\" height=\"20\"/><textFieldExpression><![CDATA[$F{id} + \" \" + $F{big}]]></textFieldExpression></textField>"
+            + "<textField pattern=\"dd/MM/yyyy HH:mm\"><reportElement x=\"0\" y=\"20\" width=\"200\" height=\"20\"/><textFieldExpression><![CDATA[$F{at}]]></textFieldExpression></textField>"
+            + "<textField pattern=\"HH:mm:ss\"><reportElement x=\"200\" y=\"20\" width=\"200\" height=\"20\"/><textFieldExpression><![CDATA[$F{hour}]]></textFieldExpression></textField></band></detail>"
+            + "<noData><band height=\"20\"><staticText><reportElement x=\"0\" y=\"0\" width=\"400\" height=\"20\"/><text>nothing sold</text></staticText></band></noData></jasperReport>";
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", 9007199254740993L);
+        row.put("big", new java.math.BigInteger("123456789012345678901"));
+        row.put("at", java.time.OffsetDateTime.of(2026, 3, 5, 10, 30, 0, 0, java.time.ZoneOffset.ofHours(-4)));
+        row.put("hour", java.sql.Time.valueOf("10:30:00"));
+        Ferroreport engine = engine();
+        assertEquals(
+            "9007199254740993 123456789012345678901,\n05/03/2026 10:30,10:30:00\n",
+            new String(engine.source(template).rows(List.of(row)).format(Format.CSV).render(), StandardCharsets.UTF_8));
+        assertEquals("nothing sold\n", new String(engine.source(template).rows(List.of()).format(Format.CSV).render(), StandardCharsets.UTF_8));
+        assertEquals("PK", new String(engine.source(template).rows(List.of()).format(Format.XLSX).render(), 0, 2, StandardCharsets.US_ASCII));
+    }
+
     @Test
     public void theRightReleaseFileIsChosenAndChecked() throws Exception {
         assertEquals("ferroreport-linux-x86_64.tar.gz", Binary.asset("Linux", "amd64"));

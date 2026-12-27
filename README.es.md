@@ -145,7 +145,7 @@ página se escribe apenas se termina, así que puede ser mucho más grande que l
 `--max-pages`, `--max-rows` y `--timeout` detienen un reporte que crece más de lo esperado
 (`--max-rows` cuenta también las filas de subreportes y datasets, y detiene un resumen sobre un
 millón de filas, que imprime una sola página). Los valores se convierten a la clase que declara cada campo (`BigDecimal`, fechas
-ISO-8601 a `java.util.Date`, arreglos anidados a `java.util.List`, base64 a `byte[]`, etc.).
+ISO-8601 a `java.util.Date`, `"10:30:00"` a `java.sql.Time`, arreglos anidados a `java.util.List`, base64 a `byte[]`, etc.).
 
 Las imágenes y subreportes se buscan junto a la plantilla (agrega más carpetas con
 `--resources CARPETA`). Un subreporte que apunta a `lineas.jasper` se renderiza desde
