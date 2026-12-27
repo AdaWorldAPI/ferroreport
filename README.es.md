@@ -77,8 +77,8 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   o un error, nunca caerse ([modelo de amenazas](SECURITY.md#threat-model), [SECURITY.md](SECURITY.md)).
 - **Úsalo desde cualquier lenguaje.** Paquetes para JavaScript (Node.js, Deno, Bun y
   navegadores), Python y Java (Quarkus, Spring; lee un `ResultSet` fila por fila, ver
-  [bindings/java](bindings/java/README.md)), librería de Rust, CLI, y una API HTTP en imagen
-  Docker para todo lo demás (C#, PHP, Go, Ruby...). El servidor no escucha fuera de localhost
+  [bindings/java](bindings/java/README.md)), librería de .NET (aún no está en NuGet), librería de
+  Rust, CLI, y una API HTTP en imagen Docker para todo lo demás (PHP, Go, Ruby...). El servidor no escucha fuera de localhost
   sin token.
 
 ## Desde tu lenguaje
@@ -121,6 +121,12 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   `Ferroreport.local().template(Path.of("factura.jrxml")).rows(lineas).param("CLIENTE", "Caribe").render()`;
   con `.rows(resultSet).renderTo(Path.of("ventas.pdf"))` un query va directo al archivo sin
   cargarse en memoria.
+- **C# / .NET** (.NET 8 o más nuevo): la librería de
+  [bindings/dotnet](bindings/dotnet/README.md) todavía no está en NuGet; mientras tanto se
+  referencia el proyecto o se empaqueta con `dotnet pack`.
+  `await Ferroreport.Local().Template("factura.jrxml").Rows(lineas).Param("CLIENTE", "Caribe").RenderAsync()`
+  devuelve el PDF, y con `.Rows(reader).RenderToAsync("ventas.pdf")` un `DbDataReader` va directo
+  al archivo sin cargarse en memoria.
 - **Rust:** `cargo add ferroreport`. **Línea de comandos:** binarios en
   [Releases](https://github.com/cristianEncarnacion/ferroreport/releases); `-d -` y `-o -` leen
   las filas de stdin y escriben el PDF en stdout.

@@ -154,6 +154,64 @@ jobs:
       # What a Maven Central release builds (sources and javadoc jars), without signing.
       - run: mvn -B -q -f bindings/java/pom.xml -Prelease -Dgpg.skip -DskipTests package
 
+  # The .NET library, on the two systems whose processes and pipes differ the most.
+  dotnet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+      - run: cargo build --release -p ferroreport-cli
+      - name: Point the library to the engine just built
+        run: |
+          engine="$PWD/target/release/ferroreport"
+          if [ "$RUNNER_OS" = Windows ]; then engine="$(cygpath -w "$engine.exe")"; fi
+          echo "FERROREPORT_BIN=$engine" >> "$GITHUB_ENV"
+      - run: dotnet test -c Release bindings/dotnet/tests/Ferroreport.Tests
+        timeout-minutes: 15
+      - name: Smoke-test the ASP.NET Core invoice example
+        if: runner.os == 'Linux'
+        working-directory: examples/integrations/aspnet-core
+        run: |
+          dotnet build -c Release
+          dotnet bin/Release/net8.0/InvoiceService.dll --urls http://localhost:8080 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          curl --fail --retry 30 --retry-connrefused --retry-delay 1 \
+            'http://localhost:8080/invoices/1?format=pdf' -o invoice.pdf
+          test "$(head -c 5 invoice.pdf)" = '%PDF-'
+          curl --fail 'http://localhost:8080/invoices/1?format=xlsx' -o invoice.xlsx
+          unzip -p invoice.xlsx xl/workbook.xml > workbook.xml
+          test -s workbook.xml
+      # The package as its README says to make it and use it, in a project of its own.
+      - name: Pack it and use the package
+        if: runner.os == 'Linux'
+        run: |
+          packages="$RUNNER_TEMP/packages"
+          dotnet pack bindings/dotnet/src/Ferroreport -o "$packages"
+          dotnet new console -o "$RUNNER_TEMP/app"
+          dotnet nuget add source "$packages" --name ferroreport
+          dotnet add "$RUNNER_TEMP/app" package Ferroreport
+          cat > "$RUNNER_TEMP/app/Program.cs" <<'EOF'
+          using CristianEncarnacion.Ferroreport;
+          var row = new Dictionary<string, object?> { ["id"] = 1, ["name"] = "Ana", ["department"] = "Sales", ["salary"] = 10.5m };
+          await Ferroreport.Local().Template(args[0]).Rows(new[] { row }).RenderToAsync(args[1]);
+          EOF
+          dotnet run --project "$RUNNER_TEMP/app" -- fixtures/01-employee-list/report.jrxml "$RUNNER_TEMP/ana.csv"
+          grep Ana "$RUNNER_TEMP/ana.csv"
+
   wasm:
     runs-on: ubuntu-latest
     steps:

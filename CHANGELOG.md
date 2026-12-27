@@ -6,6 +6,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- **A library for .NET** (`bindings/dotnet`, .NET 8 or newer, no dependencies), with the design of
+  the Java one: `Ferroreport.Local()` runs the engine as a child process and
+  `Ferroreport.Server(uri, token)` talks to `ferroreport serve`. Rows stream from a `DbDataReader`
+  or any `IEnumerable`, and a `CancellationToken` stops the render. It is not on NuGet yet: its
+  README says how to reference the project or pack it, and `examples/integrations/aspnet-core` is
+  a service that uses it (#92).
+
 ## 1.11.0
 
 Native Office charts (opt-in), alternative text on pictures, and charts that describe
