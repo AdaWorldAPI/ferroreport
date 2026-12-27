@@ -6,6 +6,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- **Thai, Lao, Khmer and Myanmar text breaks between words** (#36), found with the ICU project's
+  dictionaries, instead of at guessed syllables (Thai, Lao) or wherever the line ended (Khmer,
+  Myanmar). JasperReports breaks Thai this way when the Java runtime's own locale is Thai
+  and the report sets `net.sf.jasperreports.export.pdf.force.linebreak.policy`; ferroreport does
+  it always, and in the four scripts. Lines of reports in these
+  scripts can change; text in others does not. The dictionaries add about 1.8 MB to the command
+  line, the server and the Python and Java packages; the JavaScript package has ICU's smaller
+  models (0.3 MB), so some of its lines can break elsewhere. For Rust users they are the features
+  `dictionary-breaks` (on by default) and `model-breaks`.
 - **`ferroreport serve` keeps less memory after many reports** (#97), where it is built with the
   GNU C library (`cargo install` on most Linux distributions; the downloads and the Docker image
   use another one): freed memory stayed in up to 8 arenas per processor, so a server that needed

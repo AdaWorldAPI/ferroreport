@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="lao-line-breaks" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="12"/>
+	<title>
+		<band height="260">
+			<staticText>
+				<reportElement x="0" y="0" width="180" height="120"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<text><![CDATA[ພາສາລາວບໍ່ມີຍະຫວ່າງລະຫວ່າງຄຳສັບ ບໍລິສັດຂາຍສິນຄ້າໃນນະຄອນຫຼວງວຽງຈັນ]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="190" y="0" width="150" height="120"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<textElement textAlignment="Justified"/>
+				<text><![CDATA[ນັກຮຽນໄປໂຮງຮຽນທຸກມື້ ແລະຄູສອນພາສາລາວໃຫ້ນັກຮຽນ]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="350" y="0" width="205" height="120"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<textElement textAlignment="Right"/>
+				<text><![CDATA[ລາຄາ 1,250 ກີບ (Total)
+ຂອບໃຈຫຼາຍໆທີ່ຊື້ສິນຄ້າຂອງພວກເຮົາ]]></text>
+			</staticText>
+		</band>
+	</title>
+</jasperReport>

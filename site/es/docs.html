@@ -1152,6 +1152,17 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         más compila con la feature <code>hyphenation-all</code> (los 48 idiomas de <code>hypher</code>, unos 1.1 MB más), o sin las
         features por defecto para dejar fuera la separación en sílabas. Un idioma sin patrones no se separa en sílabas.</p>
 
+      <h2 id="line-breaks">Líneas en tailandés, lao, jemer y birmano</h2>
+      <p>Estas escrituras no ponen espacios entre palabras, así que una línea se corta donde un diccionario dice que termina una palabra,
+        sea cual sea el locale. Los diccionarios son los de ICU. JasperReports corta el tailandés igual solo cuando la propia máquina de
+        Java corre en tailandés (<code>-Duser.language=th</code>) y el reporte define
+        <code>net.sf.jasperreports.export.pdf.force.linebreak.policy</code>, con el diccionario de Java, y las líneas pueden diferir donde los
+        dos conocen palabras distintas; si no, y siempre en lao, jemer y birmano, corta en los espacios y parte las palabras donde
+        termina la línea. Para elegir tú un corte, pon ahí un espacio de ancho cero (<code>U+200B</code>). El paquete de JavaScript
+        encuentra las palabras con los modelos de ICU, de la sexta parte del tamaño, y puede cortar algunas líneas en otro lugar.
+        Quien usa Rust puede elegir: <code>dictionary-breaks</code> (activa por defecto, unos 1.8 MB), <code>model-breaks</code> (unos
+        0.3 MB, sin las features por defecto) o ninguna.</p>
+
       <h2 id="locale">Locale y fechas</h2>
       <p>El locale decide cómo se escriben patrones como <code>#,##0.00</code> y <code>dd MMMM yyyy</code>: los separadores decimales y de
         miles, los nombres de los meses y de los días. Soportados: <code>en_US</code>, <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (y las otras regiones de habla inglesa), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (y los otros países hispanohablantes), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (y las otras regiones francesas), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code>.</p>

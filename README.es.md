@@ -665,8 +665,9 @@ códigos de barras y un formato de plantilla propio. Lo que viene, en versiones 
   forma (ver Text en la tabla de compatibilidad del README en inglés), y los caracteres que le
   faltan a la fuente elegida se pueden dibujar con otra (conjuntos de fuentes con `--font-set` o
   de una extensión de fuentes de JasperReports en una carpeta de recursos, y `--font-fallback`) y el texto simple se puede separar en sílabas al final de la línea
-  (`ferroreport.text.hyphenate`); falta un diccionario para cortar líneas en tailandés, lao,
-  jemer y birmano, y separar en sílabas el texto con formato (styled y HTML). El motor de
+  (`ferroreport.text.hyphenate`). Las líneas en tailandés, lao, jemer y birmano, que no ponen
+  espacios entre palabras, se cortan entre palabras con los diccionarios de ICU; falta separar en
+  sílabas el texto con formato (styled y HTML). El motor de
   composición es harfrust, el port a Rust que mantiene el proyecto HarfBuzz (reemplazó a
   rustybuzz, que ya no se mantiene).
 - **Los últimos gráficos píxel por píxel:** la etiqueta de valor del medidor, y el estilo de JFreeChart de

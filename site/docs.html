@@ -1151,6 +1151,16 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         more build with the <code>hyphenation-all</code> feature (the 48 languages of <code>hypher</code>, about 1.1 MB more), or without
         default features to leave hyphenation out. A language without patterns is not hyphenated.</p>
 
+      <h2 id="line-breaks">Thai, Lao, Khmer and Myanmar lines</h2>
+      <p>These scripts have no spaces between words, so a line breaks where a dictionary says a word ends, whatever the locale. The
+        dictionaries are ICU's. JasperReports breaks Thai the same way only when the Java runtime itself runs in Thai
+        (<code>-Duser.language=th</code>) and the report sets
+        <code>net.sf.jasperreports.export.pdf.force.linebreak.policy</code>, with Java's own dictionary, and lines can still differ where the two know different words;
+        otherwise, and in Lao, Khmer and Myanmar always, it breaks at spaces and cuts words where the line ends. To choose a break
+        yourself, put a zero-width space (<code>U+200B</code>) there. The JavaScript package finds the words with ICU's models, a
+        sixth of the size, so it can break some lines elsewhere. Rust users can choose: <code>dictionary-breaks</code> (on by
+        default, about 1.8 MB), <code>model-breaks</code> (about 0.3 MB, without default features), or neither.</p>
+
       <h2 id="locale">Locale and dates</h2>
       <p>The locale decides how patterns such as <code>#,##0.00</code> and <code>dd MMMM yyyy</code> are written: decimal and grouping
         separators, month and day names. Supported: <code>en_US</code>, <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code>.</p>

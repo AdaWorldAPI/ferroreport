@@ -59,6 +59,7 @@ pub mod table;
 pub mod template;
 pub mod text;
 pub mod value;
+mod words;
 pub mod xlsx;
 mod xml;
 mod zip;
