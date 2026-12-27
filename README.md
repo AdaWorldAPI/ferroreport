@@ -21,12 +21,12 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport) ·
 [Leer en español](README.es.md)
 
-> Status: **stable since 1.0; the latest release is 1.11.0** ([what each release brought](CHANGELOG.md)).
-> All 48 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
+> Status: **stable since 1.0; the latest release is 1.12.0** ([what each release brought](CHANGELOG.md)).
+> All 109 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
-> the same). All 49 that can be exported by both engines
-> give the same Excel and CSV files, all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
+> the same). Of the 117 both engines can export, 116 give the same Excel and CSV files (the other one
+> [hyphenates](#how-output-is-verified)), they pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
 > (signed) PDF/A-2b checks, and JasperReports' own samples are checked against 6.20.6 and
 > 7.1.1. `ferroreport doctor` tells you whether everything in your template is supported; what
 > is not yet is listed under [compatibility](#compatibility). From 1.0 on, versions follow
@@ -177,7 +177,8 @@ be far larger than memory; `--max-pages`, `--max-rows` and `--timeout` stop a re
 past what you expect (`--max-rows` counts the rows of subreports and datasets too, and stops a
 summary over a million rows, which prints a single page). Values are converted to the
 class each field declares (`java.math.BigDecimal`, `java.util.Date` from ISO-8601 strings,
-`java.util.List` from nested arrays, `byte[]` from base64, ...).
+`java.sql.Time` from `"10:30:00"`, `java.util.List` from nested arrays, `byte[]` from base64,
+...). A `BigDecimal` or a `BigInteger` holds 28 digits, in the data and in what is worked out from it.
 
 Images and subreports are looked up next to the template (add more directories with
 `--resources DIR`). A subreport that names `lines.jasper` is rendered from `lines.jrxml` (or
@@ -348,23 +349,33 @@ spreadsheet made from a template looks the way it did with Jasper:
   `net.sf.jasperreports.export.xls.detect.cell.type`) to write numbers as numbers with their
   format: the text field's pattern as an Excel number format, quoted text and the currency of
   the report's locale included (`¤#,##0.00` in `es_DO` is `"RD$"#,##0.00`), or the element's
-  `net.sf.jasperreports.export.xls.pattern`.
+  `net.sf.jasperreports.export.xls.pattern`. Excel keeps 15 digits of a number, whoever writes it:
+  leave identifiers longer than that as text.
 - JasperReports' Excel properties: `net.sf.jasperreports.export.xls.formula` on a text (a fixed
   `<property>` or a `<propertyExpression>`, such as `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`)
-  makes its cell a formula, which Excel works out when it opens the file;
+  makes its cell a formula, which Excel works out when it opens the file (LibreOffice shows the
+  value the report stored with it, unless the report's
+  `ferroreport.export.xls.formula.values="false"` leaves it out);
   `net.sf.jasperreports.export.xls.auto.filter` (`Start`, `End`) puts the autofilter from those
-  headings down to the last row; `net.sf.jasperreports.export.xls.freeze.row.edge` (`Top`,
-  `Bottom`) and `...freeze.column.edge` (`Left`, `Right`) on an element of the first page, or
-  `...freeze.row` and `...freeze.column` on the report, freeze the rows and columns before
-  them; `net.sf.jasperreports.export.xls.auto.fit.column` (on the report or on texts) makes a
-  column as wide as its widest text.
+  headings down to the last row of the detail, so totals are neither filtered nor sorted with the
+  rows (an `End` under the headings, as on a field of the detail, is the last row itself);
+  `net.sf.jasperreports.export.xls.freeze.row.edge` (`Top`, `Bottom`) and
+  `...freeze.column.edge` (`Left`, `Right`) on an element, or `...freeze.row` and
+  `...freeze.column` on the report, freeze the rows and columns before them (the first element
+  that asks, on any page); `net.sf.jasperreports.export.xls.auto.fit.column` (on the report or on
+  texts) makes a column as wide as its widest text, measured with its font, and widens the
+  columns a merged text covers until it fits.
 - `isIgnorePagination="true"` (or the `IS_IGNORE_PAGINATION` parameter, which wins) fills the
   report as one page as tall as its content, as JasperReports does: one block of rows with its
-  headings once, for every format.
+  headings once, for every format. Page and column breaks and groups that start a page are
+  ignored, and each part of a report book is one page. The page has no height limit: Excel and
+  ODS are written as they are filled (500,000 rows in about 120 MB) and CSV and HTML keep only
+  their own text in memory; the other formats, and books, hold the whole page.
 - Styles are valid SpreadsheetML (colors with their alpha, font properties in the schema's
   order), which the Open XML SDK's validator accepts (#298).
 - CSV has one row for every line where a text starts, and one field for every column where a
-  text starts on that page.
+  text starts on that page. An empty text counts too; a row that would be left without anything,
+  not even a comma, is not written.
 
 ### PowerPoint (PPTX)
 
@@ -383,9 +394,17 @@ text boxes and shapes, unless the template asks for native tables (below).
   stacked area and pie charts as native Office charts in Word, PowerPoint and Excel (editable,
   with their data) instead of pictures; other charts stay pictures. In a `.ferro` template:
   `property ferroreport.export.charts.native true` under `report`.
-- `ferroreport.export.pptx.tables="true"` on the report writes runs of two or more rows of
-  texts with the same columns (a table, a crosstab, a column header over its detail rows) as a
-  native PowerPoint table, with each cell's fonts, colors, padding, borders and background.
+- `ferroreport.export.pptx.tables="true"` on the report writes table components, crosstabs and
+  rows of texts laid out as a table (a column header over its detail rows, its totals) as native
+  PowerPoint tables, with each cell's fonts, colors, padding, borders, background and link, and
+  merged cells where a heading or a total takes several columns or rows. Rows of texts are found
+  by where they are and what they look like, so a form's labels and values, or bullets and their
+  texts, stay text boxes.
+- `ferroreport.export.pptx.table` says it instead, with or without the property above: `"true"` on a
+  frame, table, list or crosstab makes it one native table; on a band or a text, a row (or a
+  part of one) of a table with the marked ones next to it; `"false"` on any of them keeps its
+  texts out of tables. In a `.ferro` template, `property ferroreport.export.pptx.table true` under
+  the band or the element.
 - `ferroreport.export.pptx.theme.*` on the report sets the theme of the slide master: the
   colors `dk1`, `lt1`, `dk2`, `lt2`, `accent1` to `accent6`, `hlink` and `folHlink`
   (`#RRGGBB`), `font.major` (titles) and `font.minor` (body text), `name` and `background`.
@@ -420,13 +439,22 @@ true` (HTTP), or the template's `ferroreport.export.docx.flow="true"`.
   opens the file).
 - Lines that start with a bullet or a number (HTML lists), and texts with
   `ferroreport.export.docx.list` (`bullet` or `number`), are Word lists.
-- Two or more rows of texts with the same columns are a Word table, its heading row (texts
-  tagged `th`, or a bold row) repeated on each page. Other texts side by side are one
-  paragraph with tab stops. Images, charts and barcodes are pictures in their own paragraph.
-- A flowing document is filled as one page, as with `isIgnorePagination`, so the page header
-  and footer appear once and Word paginates the text (pass `IS_IGNORE_PAGINATION: false` to
-  keep the report's pages; a table that goes on over the next page then goes on in the same
-  Word table).
+- Rows of elements side by side are Word tables with the report's column widths, row heights,
+  padding, borders and backgrounds, their heading row (texts tagged `th`, or a bold row)
+  repeated on each page. Short texts side by side on a single line are one paragraph with tab
+  stops. Images, charts and barcodes are pictures in their own paragraph or cell.
+- The page header and footer are Word's, with `PAGE` and `NUMPAGES` fields for the page number
+  and the total (`$V{PAGE_NUMBER}`, also with `evaluationTime="Report"`), and a different first
+  page when the report has one. When their values change along the report (a page total, a field
+  of the row), they stay in the text, once. A `lastPageFooter` is at the end of the text, as Word
+  has none, and the page footer is on the last page too. The `background` is a picture behind
+  the text.
+- Links are `HYPERLINK` fields and anchors are bookmarks. Lines, rectangles and frames are
+  borders and backgrounds; ellipses, slanted lines and rounded corners are left out.
+- A flowing document is filled as one page, as with `isIgnorePagination`, and Word paginates the
+  text (pass `IS_IGNORE_PAGINATION: false` to keep the report's pages; a table that goes on over
+  the next page then goes on in the same Word table). The number of pages ferroreport returns is
+  an estimate from the heights of what it writes: Word decides, with its own fonts.
 
 ### OpenDocument (ODS and ODT)
 
@@ -471,7 +499,7 @@ the JRXML, a person can write it without a designer, and its reports are accessi
 To make a template without writing it, use the **[designer](https://cristianencarnacion.github.io/ferroreport/designer/)**: it runs in the
 browser (nothing is uploaded), in English or Spanish: it lists the fields of a sample of your
 data, lets you drag them onto the page and style them, writes text with fields as
-`Invoice {number}` instead of code, shows the PDF in its preview, downloads it as PDF, Excel or
+`Invoice {number}` instead of code, groups the rows, adds barcodes and QR codes, shows the PDF in its preview, downloads it as PDF, Excel or
 Word, and saves `.ferro` and `.jrxml`.
 
 ```text
@@ -607,15 +635,15 @@ another order). Every fixture renders to the same pixels from its JRXML, its JRX
 |---|---|---|
 | Templates | JRXML 6.x schema; JRXML 7 as JasperReports 7 writes it; `.ferro` (ferroreport's own format), with `ferroreport convert` between them; subdatasets (for tables, lists, crosstabs and charts), with their SQL query run on `$P{REPORT_CONNECTION}` (see [Rows from a database](#rows-from-a-database)); style templates (`<template>`, `.jrtx` files, with the templates they include, found next to the report or in a resource folder) | `.jasper` files (by design), scriptlets |
 | Bands | title (going on over several pages when it does not fit one, as in JasperReports), page header/footer, column header/footer, detail (multiple bands), summary, no data, background, last page footer (page and column footers keep their designed height, their texts cut at their bottom, as in JasperReports); splitting bands across pages (`splitType` Stretch, Prevent, Immediate; a band that does not fit under the title starts on the next page, as one that does not fit under other bands; a summary with Immediate starts on the page where the one before it ends, and a summary's tables, lists and subreports go on over the next pages as in the other bands; the summary, the last page footer and the footers of the pages around them placed as JasperReports places them, `isSummaryNewPage` and `isSummaryWithPageHeaderAndFooter` included); multi-column layout (vertical and horizontal print order, `isStartNewColumn`, column breaks); with no rows and `AllSectionsNoDetail`, group headers and footers print once | |
-| Elements | static text, text field, line, rectangle (rounded), ellipse, frame (split across pages when its contents stretch past the page's end; one whose own height does not fit there moves whole to the next page), image (PNG, JPEG, GIF, TIFF or WebP from files, base64 or `byte[]`), subreport, crosstab (row and column groups with totals at the start or end, header positions, several measures with Sum, Count, DistinctCount, Average, Highest, Lowest and First, percentages of the grand total (`percentageOf`), buckets ordered by a total (`orderByExpression`), `$V{measure_group_ALL}` totals, crosstab parameters, data from the report (its variables as on each row) or a subdataset, `incrementWhenExpression`, datasets reset by group, page or column, `isDataPreSorted`; column parts as wide as the element and rows continuing on the next pages with repeated headers), table component (column groups, table/column/group headers and footers, hidden columns, no-data cell, headers repeated on every page, the box, padding and background of its style around its part on each page), list component (vertical and horizontal, with its style's box), icon label, charts, barcodes (barcode4j components: QR code, DataMatrix, PDF417, Code 128, EAN-128, Code 39 with full ASCII, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail and USPS Intelligent Mail; Barbecue components: every type but PostNet, rotated), hyperlinks, anchors and bookmarks, PDF form fields (`net.sf.jasperreports.export.pdf.field.*`: text, combo and list boxes, check boxes, radio buttons), page break (applied after its band) | crosstab bucket comparators, crosstab datasets with an `incrementType`, UPC/EAN add-ons, rotated barcode4j barcodes, Barbecue's PostNet (Barbecue draws it as bars of one height; barcode4j's POSTNET is drawn), maps and other custom components |
-| Text | wrapping, stretch with overflow, padding, borders, left/center/right/justified alignment, all line-spacing modes, paragraph indents (first line, left, right) and tab stops (the default ones every `tabStopWidth` points and custom left, center and right stops), laid out as JasperReports lays them out, segment by segment, paragraph spacing (`spacingBefore` above the first line of the text, as JasperReports adds it; `spacingAfter`, which its PDF does not use, is kept; in DOCX and ODT the indents, tab stops, spacing before and after and line spacing are written as the paragraph's properties, as JasperReports' exporters write them), underline, strike-through, `isBlankWhenNull`, styled, HTML and RTF markup (bold, italic, underline, strike-through, fonts, sizes, colors, highlight, superscript, subscript, line breaks; HTML paragraphs, `<div>`s and `<br/>`s broken into lines as JasperReports breaks them, empty paragraphs and repeated line breaks included; HTML lists, bulleted and numbered, nested), also across page breaks; rotation (Left, Right, UpsideDown); cutting a text that does not fit at a character and with a suffix (`net.sf.jasperreports.text.truncate.*`); right-to-left text (Arabic, Hebrew) in the Unicode Bidirectional Algorithm's order, numbers and Latin inside it included, running right to left as JasperReports decides it (a paragraph that starts with a right-to-left letter) and aligned as JasperReports aligns it; text shaped with harfrust (Arabic letters joined, Devanagari conjuncts and vowel signs, Thai marks, the font's mark positioning) and broken at the Unicode line-break opportunities, in PDF, HTML and the chart pictures of XLSX, DOCX and PPTX; copying from the PDF gives the characters as written; characters the font lacks drawn in another font, with font sets as JasperReports' font extensions define them (`--font-set`) or for every font (`--font-fallback`); hyphenation of long words at line ends when the template asks for it (`ferroreport.text.hyphenate`, ferroreport's own: JasperReports does not hyphenate), in plain text | hyphenation of styled, HTML, right-to-left and complex-script text; Thai, Lao, Khmer and Myanmar break without a dictionary (before a leading vowel, after a syllable-final sign, at spaces); combining accents on Latin letters are drawn one glyph per character, as before |
+| Elements | static text, text field, line, rectangle (rounded), ellipse, frame (split across pages when its contents stretch past the page's end; one whose own height does not fit there moves whole to the next page), image (PNG, JPEG, GIF, TIFF or WebP from files, base64 or `byte[]`), subreport, crosstab (row and column groups with totals at the start or end, header positions, several measures with Sum, Count, DistinctCount, Average, Highest, Lowest and First, percentages of the grand total (`percentageOf`), buckets ordered by a total (`orderByExpression`), `$V{measure_group_ALL}` totals, crosstab parameters, data from the report (its variables as on each row) or a subdataset, `incrementWhenExpression`, datasets reset by group, page or column, `isDataPreSorted`; column parts as wide as the element and rows continuing on the next pages with repeated headers), table component (column groups, table/column/group headers and footers, hidden columns, no-data cell, headers repeated on every page, the box, padding and background of its style around its part on each page), list component (vertical and horizontal, with its style's box), icon label, charts, barcodes (barcode4j components: QR code, DataMatrix, PDF417, Code 128, EAN-128, Code 39 with full ASCII, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail and USPS Intelligent Mail; Barbecue components: every type but PostNet, rotated), hyperlinks, anchors and bookmarks, PDF form fields (`net.sf.jasperreports.export.pdf.field.*`: text, combo and list boxes, check boxes, radio buttons), page and column breaks (`<break>`: what is under it in its band goes on the next page or column, in frames and subreports too; none in page and column headers and footers, lists, or reports without pages) | crosstab bucket comparators, crosstab datasets with an `incrementType`, UPC/EAN add-ons, rotated barcode4j barcodes, Barbecue's PostNet (Barbecue draws it as bars of one height; barcode4j's POSTNET is drawn), maps and other custom components |
+| Text | wrapping, stretch with overflow, padding, borders, left/center/right/justified alignment, all line-spacing modes, paragraph indents (first line, left, right) and tab stops (the default ones every `tabStopWidth` points and custom left, center and right stops), laid out as JasperReports lays them out, segment by segment, paragraph spacing (`spacingBefore` above the first line of the text, as JasperReports adds it; `spacingAfter`, which its PDF does not use, is kept; in DOCX and ODT the indents, tab stops, spacing before and after and line spacing are written as the paragraph's properties, as JasperReports' exporters write them), underline, strike-through, `isBlankWhenNull`, styled, HTML and RTF markup (bold, italic, underline, strike-through, fonts, sizes, colors, highlight, superscript, subscript, line breaks; HTML paragraphs, `<div>`s and `<br/>`s broken into lines as JasperReports breaks them, empty paragraphs and repeated line breaks included; HTML lists, bulleted and numbered (`type`, `start`), nested), also across page breaks; rotation (Left, Right, UpsideDown); cutting a text that does not fit at a character and with a suffix (`net.sf.jasperreports.text.truncate.*`); right-to-left text (Arabic, Hebrew) in the Unicode Bidirectional Algorithm's order, numbers and Latin inside it included, running right to left as JasperReports decides it (a paragraph that starts with a right-to-left letter) and aligned as JasperReports aligns it; text shaped with harfrust (Arabic letters joined, Devanagari conjuncts and vowel signs, Thai marks, the font's mark positioning) and broken at the Unicode line-break opportunities and, in Thai, Lao, Khmer and Myanmar, between words found with the ICU dictionaries, whatever the locale (JasperReports breaks Thai between words only when the Java runtime's own locale is Thai and the report sets `net.sf.jasperreports.export.pdf.force.linebreak.policy`, and the other three only at spaces), in PDF, HTML and the chart pictures of XLSX, DOCX and PPTX; copying from the PDF gives the characters as written; characters the font lacks drawn in another font, with font sets as JasperReports' font extensions define them (`--font-set`) or for every font (`--font-fallback`); hyphenation of long words at line ends when the template asks for it (`ferroreport.text.hyphenate`, ferroreport's own: JasperReports does not hyphenate), in plain text | the bullets, numbers and indents of an HTML list on the pages after the one it starts on (its text goes on without them); hyphenation of styled, HTML, right-to-left and complex-script text; Thai words the ICU dictionary splits otherwise than Java's (the JavaScript package finds the words of the four scripts with smaller ICU models, and may break some lines elsewhere); combining accents on Latin letters are drawn one glyph per character, as before |
 | Layout | `positionType` Float / FixRelativeToBottom, `stretchType` (all seven, measured against element groups, bands and frames as JasperReports measures them), `printWhenExpression`, `isRemoveLineWhenBlank`, `isPrintRepeatedValues` (with `isPrintInFirstWholeBand`, `printWhenGroupChanges`), `isPrintWhenDetailOverflows` | |
 | Styles | default style (also what styles without a parent inherit from), parent styles, element overrides, conditional styles, those of parent styles included, consolidated in JasperReports' order (up to 6 per element), styles from style templates (a style defined again replaces the earlier one for what comes after, as in JasperReports); style properties on elements (`net.sf.jasperreports.style.*`), fixed or with an expression evaluated as the element is filled (with its value for a text field evaluated later), over everything else as JasperReports applies them: mode, colors (borders following the forecolor), font, alignment, rotation, markup, pattern, `isBlankWhenNull`, pens, box paddings and pens, line spacing, indents, paragraph spacing, `radius`, `scaleImage` | the style properties `fill`, `pdfEncoding` and `isPdfEmbedded` (which change nothing ferroreport draws) |
 | Images | PNG, JPEG and GIF (its first frame, with its transparent color); TIFF (its first page: gray, RGB, palette, CMYK and YCbCr, 1 to 16 bits per sample, alpha; uncompressed, PackBits, LZW, Deflate, JPEG (old-style too) and CCITT fax (modified Huffman, Group 3 and Group 4); strips and tiles; BigTIFF); WebP (lossy and lossless, with alpha; the first frame of an animation); SVG (drawn as vectors in PDF, as pictures in Excel, Word, PowerPoint and OpenDocument); scale modes RetainShape, FillFrame, Clip, RealHeight and RealSize (the element takes the picture's size, as in JasperReports); alignment; `onErrorType` | remote URLs (by design), other formats (BMP); TIFF tiles compressed with old-style JPEG or Group 3 fax |
 | Charts | pie, 3D pie, bar, 3D bar, stacked bar (vertical and horizontal), line, area, stacked area, XY line, XY area, XY bar, scatter, bubble, time series, candlestick, high-low, Gantt, meter, thermometer, multi-axis; titles, legends, axis labels, series colors, range limits, tick formats, pie label formats; datasets by record, group, page or report, with `evaluationTime`, and from a subdataset; chart themes (`theme`, `net.sf.jasperreports.chart.theme` in the report or a `jasperreports.properties`): the built-in `eye.candy.sixties`, `aegean`, `generic` and `default.spring` of jasperreports-chart-themes, and XML themes (`.jrctx`) registered in a `jasperreports_extension.properties` among the resources, with their backgrounds (gradients too), borders, padding, series colors, bar gradients, title, subtitle and legend fonts, colors and places, plot backgrounds and outlines, grid lines and axes, measured against JasperReports 6.20.6 | chart customizers; of chart themes, the round dial meters of `eye.candy.sixties` and `aegean`, and XML themes' background images, title backgrounds and series strokes. Charts are drawn as JasperReports 7.1 draws them with JFreeChart 1.5, pixel for pixel in its own samples, except meter charts, whose value label lands a fraction of a point off, and multiple axis charts of XY charts, which follow JFreeChart's look without being the same. JasperReports 6 (JFreeChart 1.0.19) frames the legend and draws 3D charts in 3D, which ferroreport does not; chart text is written as outlines, as JasperReports writes it, so it cannot be selected |
 | Subreports | data from nested JSON (`JRMapCollectionDataSource`, `JRBeanCollectionDataSource`, `subDataSource`, `JREmptyDataSource`), subreports that run their own SQL query on `$P{REPORT_CONNECTION}` (with `--db`), parameters, return values, splitting across pages with reprinted column headers, several columns side by side and filling across (`printOrder="Horizontal"`) on each page the subreport goes on over | connections built in Java (`DriverManager.getConnection(...)` in an expression) |
 | Report books | `sectionType="Part"` with subreport parts (`<p:subreportPart>`, JRXML 6 and 7) in group headers, group footers and the detail: each part fills its report on pages of its own (its page size and orientation, its own page numbers), one after the other, with the book's rows, variables and groups, parameters, a parameters map and return values; parts evaluated at `Report` or `Group` time filled when the report or group ends, in their place; a table of contents from the bookmarks of the parts after it (`net.sf.jasperreports.bookmarks.data.source.parameter`: `level`, `label`, `pageIndex`), with `net.sf.jasperreports.print.create.bookmarks`; `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` over the whole book | parts other than subreport parts, a part whose report is itself a book; `elementAddress` of a bookmark is its number among the bookmarks of its page, not JasperReports' element path |
-| Data | groups (start new page, reprint header, min height), variables: Sum, Count, DistinctCount, Average, Lowest, Highest, First, Nothing, System, StandardDeviation, Variance; reset by report/page/column/group or never (`resetType="None"`), in tables and subreports by page and column at the page and column breaks of the report they are in (a list's variables run on, as in JasperReports); `incrementType` (a count that moves once per group counts groups); group expressions that read variables; evaluation time Now/Report/Page/Column/Group and `Auto` for text (each variable read at its own moment: a group's share of the grand total in one expression), and `Master` with `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` (the report's own pages: a subreport's stay null) | queries in languages other than SQL (HQL, XPath, MDX...: pass the rows) |
+| Data | groups, with everything that says where they go on the page (`isStartNewPage`, `isStartNewColumn`, `isResetPageNumber`, `isReprintHeaderOnEachPage` and `OnEachColumn`, `minHeightToStartNewPage`, `minDetailsToStartFromTop`, `keepTogether`, `preventOrphanFooter`, `footerPosition`), in subreports and tables too; rows sorted before the report is filled (`<sortField>` by fields and variables, texts as in a dictionary; `SORT_FIELDS`), then filtered (`<filterExpression>`), up to `REPORT_MAX_COUNT`, in the report and in the subdatasets of tables, lists, charts and crosstabs; variables: Sum, Count, DistinctCount, Average, Lowest, Highest, First, Nothing, System, StandardDeviation, Variance; reset by report/page/column/group or never (`resetType="None"`), in tables and subreports by page and column at the page and column breaks of the report they are in (a list's variables run on, as in JasperReports); `incrementType` (a count that moves once per group counts groups); group expressions that read variables; evaluation time Now/Report/Page/Column/Group and `Auto` for text (each variable read at its own moment: a group's share of the grand total in one expression), and `Master` with `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` (the report's own pages: a subreport's stay null) | queries in languages other than SQL (HQL, XPath, MDX...: pass the rows); the arrow JasperReports adds to the header of a table column its table is sorted by. Texts sort by letters, then accents, then case, with the alphabets of Spanish (ñ), Swedish, Finnish, Danish and Norwegian (å, ä, ö, æ, ø): in other languages, and among signs, accented letters can sort differently from JasperReports, which uses `java.text.Collator` |
 | Expressions | Java and Groovy subset: literals, `$F/$P/$V`, arithmetic with Java promotion rules (and Groovy's: `5 / 2` is a BigDecimal 2.5), string concat, comparisons, ternary, Elvis, casts, common String/Number/BigDecimal/Date/List methods, `Math` (rounding, powers, logarithms, trigonometry), `String.format`, `new SimpleDateFormat(..).format(..)`, `new DecimalFormat(..).format(..)`, `Base64` decoding, `msg(pattern, args...)` (`java.text.MessageFormat`), `$R{key}` and `str("key")` from the report's `resourceBundle` (`.properties` files next to the template or in a resource folder, picked by `REPORT_LOCALE` from the most specific down, as in Java: `messages_fr_MC`, then `messages_fr`, then `messages`); `new ArrayList()`; the `Locale` getters on `$P{REPORT_LOCALE}` (`getDisplayName`, `getDisplayLanguage`, `getCountry`...); a static field of a class the template declares a parameter or field with is an enum constant (`Greeting.bye` reads as the text `"bye"`); what Java throws as a `NullPointerException` makes the expression null, as in JasperReports; JasperReports' function library as Jaspersoft Studio lists it (`IF`, `AND`, `SUM`, `MAX`, `ROUND_HALF_UP`, `LEFT`, `MID`, `FIND`, `SUBSTITUTE`, `PROPER`, `DATE`, `DATEFORMAT`, `EDATE`, `WORKDAY`, `NETWORKDAYS`, `WEEKNUM`, `TIME` and the rest: 78 functions, 272 cases checked against JasperReports); `DATERANGE("MONTH-1")` and fixed ranges, with `getStart()`/`getEnd()` and in `$X{}` clauses; Groovy lists, maps and ranges (`[1, 2]`, `[a: 1]`, `1..5`), closures given to `findAll`, `collect`, `sum`, `inject`, `sort`, `groupBy` and the rest, `"${...}"` strings, `?.`, `**`, `<=>`, `in`, `as`, indexing, and string helpers (`padLeft`, `tokenize`, `capitalize`...) | arbitrary Java classes (scriptlets, static methods of your own), Groovy statements (`def`, loops, `if` blocks), regular expressions beyond a literal or `\s+` |
 | Formatting | `DecimalFormat` patterns (HALF_EVEN, scientific and engineering notation), `SimpleDateFormat` patterns, the locale's date and time styles as JasperReports reads them (`medium,hide`, `short,short`, `long`: `short`, `medium`, `long`, `full` or `hide` for the date, then the time, Java 21's patterns for every locale below); the report's time zone (`REPORT_TIME_ZONE`, else the template's `net.sf.jasperreports.default.timezone` or that of a `jasperreports.properties` among the resources, else `--time-zone`; UTC by default): every zone of the tz database, Java's three-letter IDs and `GMT-04:00` offsets, with daylight saving time, `z`/`zzzz` naming the zone in the locale's language as Java 21 does and `Z`/`X` its offset; locales en_US, en_GB, en_DE, en_CH, en_AU, en_IN, en_CA and the other English regions Java has (all 107 of its `en` tags; other `en_` tags as en_US), es, es_ES, es_DO, es_MX, es_419 and the other Spanish-speaking countries (es_AR, es_CO, es_CL, es_PE, es_US...; tags Java does not have as es), fr, fr_FR, fr_BE, fr_CA, fr_CH, fr_LU, fr_MA, the CFA and CFP franc countries (fr_SN, fr_CI, fr_CM, fr_NC...) and the other French regions whose formats differ (fr_DZ, fr_TN, fr_HT...; other `fr_` tags as fr_FR), pt, pt_BR, pt_PT, pt_MO (pt_AO, pt_MZ and the other regions Java gives Portugal's data as pt_PT, other `pt_` tags as pt), it, it_IT, it_CH (other `it_` tags as it_IT), de, de_DE, de_AT, de_CH, de_IT (de_LI as de_CH, other `de_` tags as de_DE), ja, ja_JP (other `ja_` tags as ja); a tag formatted with another's data (`fr_MC` as fr_FR, an unknown language as en_US) keeps its own name in `REPORT_LOCALE`, its `Locale` getters, the resource bundle and a tagged PDF's language, and its own currency sign (`Kz` for pt_AO, `￥` for ja_JP, `¤` for a tag without a country) | the formatting data of other locales |
 | Fonts | DejaVu Sans/Serif/Mono (the `jasperreports-fonts` families) bundled; extra TTF/OTF via `--font`; JasperReports font extensions in a resource folder (a `jasperreports_extension.properties` at its root and the `fonts.xml` files it names, with their font files, as on JasperReports' class path), read by `render` and `check`, or `Renderer::load_font_extensions`; bold and italic text in a registered family without those faces drawn from its regular face, stroked and slanted in PDF as JasperReports (iText) simulates them; font sets (`--font-set Name=Family,Family`), resolved run by run as JasperReports resolves them; text in a font no one provides is written like JasperReports writes it, in the PDF standard font of its `pdfFontName` (Helvetica by default); a character no font has is left out of the PDF, as JasperReports leaves it out | font extensions inside jars |
@@ -637,21 +665,27 @@ chart, XChart, a generic element).
 `tools/compare.py` renders every template in `fixtures/` with JasperReports 6.20.6 and with
 ferroreport, rasterizes both PDFs and compares them pixel by pixel. A fixture matches when fewer
 than 0.15% of the inked pixels differ (font anti-aliasing noise); most match exactly. Today all
-51 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹). Barcode geometry is also checked bar by bar against barcode4j itself
+109 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
+[JasperReports workflow](.github/workflows/jasper.yml) runs the comparison, against JasperReports
+itself, on every pull request. Barcode geometry is also checked bar by bar against barcode4j itself
 (`crates/ferroreport/tests/barcode4j.rs`) and against Barbecue (`crates/ferroreport/tests/data/barbecue.txt`: 115
 barcodes of every type as Barbecue draws them for JasperReports).
 
 `tools/compare_sheets.py` does the same for spreadsheets: both engines export every fixture to
 XLSX and CSV, and the worksheet XML, the styles XML and the CSV text must be byte for byte the
-same, and every picture anchored to the same cells. All 54 fixtures it can compare pass (48-sql
-needs a JDBC driver for the reference; 57-hyphenation differs by design, its row heights following
-the hyphenated lines). Jasper's output for six
+same (once the alpha of colors and the order of font properties, which do not show, are put in one
+form), and every picture anchored to the same cells. The workflow runs it on every pull request
+too. Of the 117 fixtures it can compare (48-sql needs a JDBC driver for the reference), 116 are the
+same. The other one, 57-hyphenation, is compared with hyphenation off, because JasperReports does
+not hyphenate.
+
+Jasper's output for six
 of them is kept in `fixtures/*/jasper-xlsx/`, so `cargo test` checks them without Java.
 
 `tools/pdfua.sh` renders every fixture as a tagged PDF and checks it against PDF/UA-1 with
 veraPDF, the validator the PDF Association maintains, and `tools/pdfa.sh` renders them again as
 PDF/A-2a, as PDF/A-3b with a file attached and as signed PDF/A-2b and checks those; they run on
-every push, and all 51 pass all four. The signatures are verified with poppler's `pdfsig` and
+every push, and all pass all four. The signatures are verified with poppler's `pdfsig` and
 with pyHanko. Encrypted PDFs are checked by opening them with qpdf and pikepdf: every
 fixture decrypts to the same pages and text as without encryption.
 Word documents follow JasperReports' DOCX exporter; every fixture's `.docx` opens in LibreOffice
@@ -763,6 +797,28 @@ not compared with Jasper's.
 | 94-group-time-page-footer | Nested groups whose pages end between a group's footer and the next header, before the outer group's footer and inside a group, with a page footer showing each group's total with `evaluationTime="Group"` and the values where the page ends | identical (6.20.6 and 7.1.1) |
 | 95-tall-title-band-move | A 230-point title followed by a 280-point detail band holding a table as tall: the band starts on the next page instead of splitting under the title, and its table runs on over the pages after | identical (6.20.6 and 7.1.1) |
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
+| 97-frame-draw-borders | Frames with padding and `borderSplitType="DrawBorders"` that split over three pages: the top and bottom borders are drawn on every piece | identical (6.20.6) |
+| 98-frame-continuation | A row whose framed text goes on over the next page: the gap under the frame is kept there | identical (6.20.6) |
+| 101-ignore-pagination | `isIgnorePagination`: a report with its title and summary on pages of their own, groups that start a page, page and column breaks, and column, page and last page footers, all on one page as tall as its content | identical (6.20.6) |
+| 102-ignore-pagination-book | A report book with `isIgnorePagination`: each part is one page, but the one given `IS_IGNORE_PAGINATION` false; the book's page numbers | identical (6.20.6) |
+| 103-band-breaks | Page breaks (`<break>`) in the title, group headers and footers, the detail and the summary: in the middle of a band, two in one, at its top and bottom, in a frame, under a text that stretches, with `printWhenExpression`, `splitType="Prevent"`, a text printed again where the band goes on and a box as tall as the band | identical (6.20.6) |
+| 104-column-breaks | Column and page breaks in a two-column report: in either column, at the top of one, at the end of a band, both in one band, in group bands and the summary | identical (6.20.6) |
+| 105-horizontal-breaks | The same bands filled across (`printOrder="Horizontal"`), where what is under a break in the detail is not printed | identical (6.20.6) |
+| 106-subreport-breaks | Page breaks in subreports: in their detail, at the top of the page, at the end, in their summary, and in a subreport of a subreport | identical (6.20.6) |
+| 107-table-footer-alone | Tables of 7 to 23 rows whose table footer fits, or goes alone on the next page: with and without column footers, page totals and groups | identical (6.20.6) |
+| 108-subreport-headers-only | Subreports and tables that start with 12 to 60 points left on the page: their headers and footers print there, or their title, and they go on on the next page with its number and its row counts | identical (6.20.6) |
+| 109-subreport-exact-bottom | Subreports that end exactly at the bottom of the page, a point above it or past it, with and without space under them in their band (which takes a page more) | identical (6.20.6) |
+| 110-html-list-text | HTML lists: numbered from any number, with letters and Roman numerals (`type`, `start`), nested, with text around and after them, several paragraphs in an item, empty items | identical (6.20.6), its CSV too |
+| 111-thai-line-breaks | Thai paragraphs of several widths broken between words, left, right, centered and justified, with numbers, Latin, repeated words (ๆ) and stretching fields (GNU FreeSerif; the reference runs in a Thai Java runtime, `java-locale`) | page count⁵ |
+| 112-lao-line-breaks | Lao paragraphs broken between words | page count⁵ |
+| 113-lines-and-empty-texts | Lines in a colored frame, opaque (as they are without a `mode`), transparent and with a color of their own, texts on opaque white and on nothing, and empty texts: what decides the cells of a worksheet and the rows of a CSV | identical (6.20.6) |
+| 115-exact-numbers | `Long`, `BigInteger` and `BigDecimal` values of 16 to 27 digits, from JSON numbers and strings: printed, with a pattern, in arithmetic and comparisons, as group keys and in sums and averages; numbers too large for `Integer`, `Short` and `Byte` | identical (6.20.6) |
+| 116-iso-dates-and-times | Dates, timestamps and `java.sql.Time` values as `java.time` writes them: with and without seconds, fractions, offsets and zone names, with and without a pattern | identical (6.20.6) |
+| 117-group-keep-together | Orders kept together (`keepTogether`): what one has printed when the page ends goes on the next one with it, its totals known later included; one longer than a page; regions with `minDetailsToStartFromTop`, `minHeightToStartNewPage` and their header again on each page | identical (6.20.6) |
+| 118-group-columns | Two columns: groups kept together from column to column, headers again on each column, footers that take the last row with them (`preventOrphanFooter`), page numbers that start again (`isResetPageNumber`), a group that starts a column | identical (6.20.6) |
+| 119-group-footer-position | Group footers at the bottom of the page: `ForceAtBottom`, `StackAtBottom` and `CollateAtBottom` nested, footers of several bands, the summary and the last page footer after them | identical (6.20.6) |
+| 120-sort-fields | Rows sorted by text (in Spanish order, nulls first), number, date and boolean, then filtered, then cut at `REPORT_MAX_COUNT`; a table sorted by a variable, a list from its last row up, a crosstab over sorted and filtered rows | identical (6.20.6) |
+| 121-group-rules-in-parts | The same rules in subreports (one with columns) and tables: groups kept together, headers again on each page, a page of their own, footers at the bottom of the page | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,
@@ -778,12 +834,16 @@ for these two: only the page count is compared. Their XLSX and CSV are identical
 
 ⁴ JasperReports does not hyphenate (`ferroreport.text.hyphenate` is ferroreport's own property,
 which JasperReports ignores), so only the page count is compared; the parts of the page that are
-not hyphenated are identical.
+not hyphenated are identical. With the property off, its XLSX and CSV are identical too.
+
+⁵ Thai lines end at the same words as in JasperReports; its PDF does not place the marks as the
+font asks, so the pictures differ. Java breaks Lao at spaces only.
 
 To run it yourself you need a JDK and the JasperReports jars (`jasperreports`,
-`jasperreports-fonts` and their dependencies) in one directory:
+`jasperreports-fonts` and their dependencies) in one directory, which Maven can fill:
 
 ```bash
+mvn -f tools/oracle/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/jars
 cargo build --release
 JASPER_LIB=/path/to/jars python3 tools/compare.py      # diff images land in target/compare/
 JASPER_LIB=/path/to/jars python3 tools/compare_sheets.py   # XLSX and CSV
@@ -920,7 +980,8 @@ And with 100,000 rows (JasperReports once per format, ferroreport the median of 
 | ODS | 10.20 s, 628 MiB | 7.62 s, 69 MiB | 1.3× | 9.1× |
 | ODT | 9.83 s, 646 MiB | 6.20 s, 39 MiB | 1.6× | 17× |
 
-PDF, DOCX and CSV are written page by page, so their memory stays flat. A
+PDF, DOCX and CSV are written page by page, so their memory stays flat (a report that sorts its
+rows, with `<sortField>`, keeps them all until the first page). A
 sheet's columns come from every page, so XLSX fills a large report twice; an OpenDocument file's
 styles come before its body, so a large ODT is filled twice and a large ODS three times. That
 keeps their memory flat too and costs time: these are the outputs where ferroreport's lead in
@@ -957,7 +1018,7 @@ depends on what you make.
 | Data reports: groups, running totals, "page X of Y", crosstabs, charts, a million rows | **ferroreport** or JasperReports | Bands, groups, variables and late values are what the format is made of; rows stream in and pages stream out (a million rows in 19 MB). In Typst you would program that yourself, and the document is laid out in memory |
 | One template to PDF, Excel, Word, PowerPoint, OpenDocument, CSV and HTML | **ferroreport**, JasperReports, Carbone | Typst writes PDF, PNG and SVG (HTML is experimental), not spreadsheets or Word |
 | Templates that business users design in Word or LibreOffice | **Carbone** | Templates come from Jaspersoft Studio, are written as text, or are made in its [designer](https://cristianencarnacion.github.io/ferroreport/designer/), a first version that runs in the browser |
-| A visual designer, viewers, a report server, dashboards | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio and Server | A first, simple [designer](https://cristianencarnacion.github.io/ferroreport/designer/) (fields, text, shapes, images, styles; not yet charts, tables or groups); none of the rest yet |
+| A visual designer, viewers, a report server, dashboards | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio and Server | A first, simple [designer](https://cristianencarnacion.github.io/ferroreport/designer/) (fields, text, shapes, images, styles, groups, barcodes; not yet charts or tables); none of the rest yet |
 | Pages you already have in HTML and CSS | **Chromium** (Gotenberg, Puppeteer), WeasyPrint | A browser per render is heavy, and it knows nothing of page totals or bands |
 | PDFs for archives and regulators, in open source | **ferroreport**, Typst | PDF/UA-1 and PDF/A-2/3 checked with veraPDF on every push, attachments (PDF/A-3 e-invoices), AES-256 encryption; Typst writes PDF/A and PDF/UA-1 too. JasperReports 7 moved its latest PDF tagging out of the free edition |
 | Templates uploaded by your own customers | **ferroreport**, Typst | Expressions come from a fixed list and nothing is deserialized; JasperReports compiles templates to Java |
@@ -1006,14 +1067,15 @@ the function library, Groovy expressions, every chart type, the barcodes, and a 
 of its own. What comes next, in 1.x releases:
 
 - **A visual designer** in the browser, for `.ferro` and JRXML: the [first version](https://cristianencarnacion.github.io/ferroreport/designer/)
-  is available now. You drag the fields of your data onto the bands, add text, lines, shapes and
-  images, style them, see the PDF as you go, and save `.ferro` or `.jrxml`. Next: groups, charts,
-  tables, barcodes and subreports, several parts selected at once, and alignment guides.
+  is available now. You drag the fields of your data onto the bands, add text, lines, shapes,
+  images, barcodes and QR codes, style them, group the rows, select several parts and line them
+  up, see the PDF as you go, and save `.ferro` or `.jrxml`. Next: totals per group, charts,
+  tables and subreports, and alignment guides.
   Meanwhile Jaspersoft Studio works with ferroreport's templates, and for `.ferro` the VS Code
   extension highlights it and `render --watch` renders it again on every save.
 - **Text of every script, the rest of it:** Arabic and Hebrew run right to left and Devanagari,
-  Thai and the other complex scripts are shaped (see Text in the compatibility table); still to
-  come a dictionary for Thai, Lao, Khmer and Myanmar line breaks, and hyphenation of styled and
+  Thai and the other complex scripts are shaped (see Text in the compatibility table); lines of
+  Thai, Lao, Khmer and Myanmar break between words; still to come: hyphenation of styled and
   HTML text (characters the chosen font lacks can now be drawn in another font, with font sets
   (also from a JasperReports font extension in a resource folder) and `--font-fallback`, and plain text can be hyphenated, with `ferroreport.text.hyphenate`).
   Text is shaped with harfrust, the HarfBuzz project's maintained Rust port (it replaced

@@ -19,24 +19,88 @@ these. The names are constants of `ferroreport::office`.
 
 | Property | On | Format | What it does |
 |---|---|---|---|
-| `ferroreport.export.docx.flow` | report | DOCX | A document that flows as text (also `--docx-flow`, `docxFlow`, `docx_flow`): paragraphs, Word headings, lists, tables |
+| `ferroreport.export.docx.flow` | report | DOCX | A document that flows as text (also `--docx-flow`, `docxFlow`, `docx_flow`): paragraphs, Word headings, lists, tables, links, Word's page header and footer |
 | `ferroreport.export.docx.toc` | report | DOCX (flowing) | A table of contents of headings 1 to 3 at the start, filled in by Word when it opens the file |
 | `ferroreport.export.docx.list` | text | DOCX (flowing) | Each line is a list item: `bullet` or `number` |
 | `net.sf.jasperreports.export.accessibility.tag` | text | DOCX, PPTX | `h1` to `h6`: Word's *Heading 1* to *6* (outline levels in the paged layout); the first `h1` of a slide is its title; `th` marks a table's heading row |
 | `ferroreport.export.pptx.notes` | text | PPTX | `true`: the text goes to the speaker notes of its slide |
-| `ferroreport.export.pptx.tables` | report | PPTX | `true`: two or more rows of texts with the same columns are a native table (`a:tbl`) |
+| `ferroreport.export.pptx.tables` | report | PPTX | `true`: table components, crosstabs and rows of texts that look like a table are native tables (`a:tbl`), with merged cells ([below](#native-powerpoint-tables)) |
+| `ferroreport.export.pptx.table` | band, frame, table, list, crosstab, text | PPTX | `true`: it is a native table, or a row of one; `false`: it is in none (from 1.12.0) |
 | `ferroreport.export.pptx.theme.dk1` ... `.folHlink` | report | PPTX | The twelve colors of the slide master's theme (`#RRGGBB`) |
 | `ferroreport.export.pptx.theme.font.major`, `.font.minor` | report | PPTX | The theme's title and body fonts |
 | `ferroreport.export.pptx.theme.name`, `.background` | report | PPTX | The theme's name and the master's background color |
 | `net.sf.jasperreports.export.xls.formula` | text | XLSX | The cell's formula, without `=`; a `<propertyExpression>` is evaluated with the element |
-| `net.sf.jasperreports.export.xls.auto.filter` | text | XLSX | `Start`, `End` or `Both`: the autofilter's first and last columns, from that row down to the last |
-| `net.sf.jasperreports.export.xls.freeze.row.edge` | text | XLSX | `Top` or `Bottom`: the rows above or including the element's are frozen (first page) |
-| `net.sf.jasperreports.export.xls.freeze.column.edge` | text | XLSX | `Left` or `Right`: the columns before or including the element's are frozen (first page) |
+| `ferroreport.export.xls.formula.values` | report | XLSX | `false`: formulas are written without the value the report gives their cell. Excel calculates every formula when it opens the file; LibreOffice, by default, shows the stored value and calculates only the formulas that have none. Programs that read the file without calculating find those cells empty |
+| `net.sf.jasperreports.export.xls.auto.filter` | text | XLSX | `Start`, `End` or `Both`: the autofilter's first and last columns, from that row down to the last row of the detail (totals are left out). An `End` under the row of the headings, on a detail field for example, is the last row too. Without a detail or such an `End`, down to the last row of the sheet |
+| `net.sf.jasperreports.export.xls.freeze.row.edge` | text | XLSX | `Top` or `Bottom`: the rows above or including the element's are frozen; the first element that asks, on any page. Everything above it is frozen, so it is meant for headings near the top |
+| `net.sf.jasperreports.export.xls.freeze.column.edge` | text | XLSX | `Left` or `Right`: the columns before or including the element's are frozen; the first element that asks, on any page |
 | `net.sf.jasperreports.export.xls.freeze.row`, `.freeze.column` | report | XLSX | The first row (`3`) and column (`B`) that scroll |
-| `net.sf.jasperreports.export.xls.auto.fit.column` | report, text | XLSX | The column is as wide as its widest text |
+| `net.sf.jasperreports.export.xls.auto.fit.column` | report, text | XLSX | The column is as wide as its widest text, measured with the metrics of its font. A text over several columns widens them, in proportion, until it fits. The text is the one the report prints: a field that does not stretch is cut first |
 | `net.sf.jasperreports.export.xls.pattern` | text | XLSX | The cell's Excel number format |
 | `net.sf.jasperreports.export.xls.detect.cell.type` | report | XLSX, ODS | Numbers as numbers, with their pattern as a number format (`¤` is the currency of the report's locale: `"RD$"#,##0.00` in `es_DO`) |
-| `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content; the parameter wins |
+| `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content, with no limit; the parameter wins. In a report book, each part is one page. Excel and ODS are written as they are filled, and CSV and HTML keep only their text; other formats, and books, hold the page in memory, and past some millions of points their positions are rounded to half a point or more |
+
+### Native PowerPoint tables
+
+With `ferroreport.export.pptx.tables="true"` on the report, these are native tables:
+
+- Table components, crosstabs and frames tagged `table`, with their column and row headings.
+- Two or more rows of texts with the same columns, no more than a row and a half apart, when they
+  look like a table: a first row in bold or tagged `th`, cells with borders or a background, a
+  column of figures, three rows of three or more columns, or five rows of two. The rows of
+  headings right above them and of totals right below them or between them are in the table when
+  their edges are its columns'.
+
+Texts that are only aligned stay text boxes: labels that end in a colon and their values,
+bullets or numbers and their texts, two addresses side by side.
+
+`ferroreport.export.pptx.table` says it instead, with or without the report's property:
+
+| On | `true` | `false` |
+|---|---|---|
+| A frame, table component, list or crosstab | All of it is one table | It is not a table |
+| A band | Its elements are rows of a table, one with the marked bands that follow it | None of its texts are in a table |
+| A text | It is in a table, with the marked texts next to it | It is not in a table: in a frame that is one, it is drawn over it |
+
+An element's own value wins over its band's. On a `<subreport>` it is left out with a warning: put
+it on the bands of the subreport's own template. For example, a table of two bands:
+
+```xml
+<columnHeader><band height="20"><property name="ferroreport.export.pptx.table" value="true"/> ... </band></columnHeader>
+<detail><band height="18"><property name="ferroreport.export.pptx.table" value="true"/> ... </band></detail>
+```
+
+The columns and rows are cut at the edges of the cells, those up to 3 points apart being one. A cell
+that takes several is merged (`gridSpan`, `rowSpan`), and each text keeps its place with its
+cell's margins. Pictures, charts and lines inside a frame that is a table are drawn over it;
+PowerPoint has no upside-down cells, so upside-down texts are too. A link in a table is on its
+text, which PowerPoint underlines. PowerPoint makes a row taller when its text does not fit.
+
+In a flowing Word document (since 1.12.0):
+
+- **Page header and footer** are Word's (`header1.xml`, `footer1.xml`), with `PAGE` and `NUMPAGES`
+  fields where the report prints the page number and the total. ferroreport fills the band with
+  several page numbers to find where they are and whether anything else depends on them. With
+  `<w:titlePg/>`, the first page prints its own: none when a `printWhenExpression` leaves it out,
+  or when a title is printed above the page header, which is then in the text under the title.
+  A band stays in the text, once, when it prints something that is not the same on every page: a
+  page or column variable, `$V{PAGE_NUMBER} + 1`, odd and even pages, or a field or variable whose
+  value is not the same at the start and at the end of the report. So do the bands of report
+  books, and, with `IS_IGNORE_PAGINATION: false`, those that print any field or variable. A
+  document filled first and exported later (`Renderer::fill`, then `export`) has its bands in the text.
+- **`lastPageFooter`** is at the end of the text; Word prints the page footer on that page too.
+- **`background`** is a picture behind the text of every page, in the header, unless it prints
+  fields or variables.
+- **Lines, rectangles and frames** are borders and backgrounds of paragraphs, rows and cells.
+  Ellipses, slanted lines and rounded corners are left out. A frame taller than three quarters
+  of the page is not a cell of its own: its borders go to the rows in it.
+- **Links** lead where the report's do. A link to a page of the report works for the pages it was
+  filled in (the first one, unless the template starts new pages): Word's pages are others.
+- **Pages**: the number returned is an estimate from the row heights, the lines of the texts and the
+  page's size and margins. In LibreOffice 24.2 it was the number of pages printed for 97 of the 98
+  templates compared (every fixture but the 20,000-row one, and the bank statement example); one
+  with frames that LibreOffice does not split took a page more. Word was not
+  available to compare; a font that is not installed changes how texts wrap.
 
 A flowing Word document is filled as one page (as with `isIgnorePagination`) and paginated by
 Word on the report's page size. Pass `IS_IGNORE_PAGINATION: false` to keep the report's pages;

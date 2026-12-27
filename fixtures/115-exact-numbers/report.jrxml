@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="exact_numbers" pageWidth="595" pageHeight="420" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="7"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" isBold="true"/>
+	<parameter name="FIRST" class="java.lang.Long"/>
+	<parameter name="STEP" class="java.math.BigInteger"/>
+	<parameter name="RATE" class="java.math.BigDecimal"/>
+	<field name="id" class="java.lang.Long"/>
+	<field name="code" class="java.math.BigInteger"/>
+	<field name="amount" class="java.math.BigDecimal"/>
+	<field name="units" class="java.lang.Integer"/>
+	<field name="small" class="java.lang.Short"/>
+	<field name="tiny" class="java.lang.Byte"/>
+	<variable name="ids" class="java.lang.Long" calculation="Sum"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<variable name="average" class="java.lang.Long" calculation="Average"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<variable name="highest" class="java.lang.Long" calculation="Highest"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<variable name="lowest" class="java.lang.Long" calculation="Lowest"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<variable name="different" class="java.lang.Integer" calculation="DistinctCount"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<variable name="total" class="java.math.BigDecimal" calculation="Sum"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+	<variable name="mean" class="java.math.BigDecimal" calculation="Average"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+	<variable name="largest" class="java.math.BigInteger" calculation="Highest"><variableExpression><![CDATA[$F{code}]]></variableExpression></variable>
+	<variable name="unitTotal" class="java.lang.Integer" calculation="Sum"><variableExpression><![CDATA[$F{units}]]></variableExpression></variable>
+	<variable name="smallTotal" class="java.lang.Short" calculation="Sum"><variableExpression><![CDATA[$F{small}]]></variableExpression></variable>
+	<variable name="inGroup" class="java.lang.Long" calculation="Sum" resetType="Group" resetGroup="byId"><variableExpression><![CDATA[$F{id}]]></variableExpression></variable>
+	<group name="byId">
+		<groupExpression><![CDATA[$F{id}]]></groupExpression>
+		<groupFooter><band height="14">
+			<textField><reportElement x="0" y="0" width="555" height="12"/><textFieldExpression><![CDATA["Group " + $F{id} + ": " + $V{inGroup}]]></textFieldExpression></textField>
+		</band></groupFooter>
+	</group>
+	<title><band height="30">
+			<textField><reportElement x="0" y="0" width="555" height="12"/><textFieldExpression><![CDATA["First " + $P{FIRST} + ", step " + $P{STEP} + ", rate " + $P{RATE}]]></textFieldExpression></textField>
+			<staticText><reportElement style="Head" x="0" y="16" width="105" height="12"/><text><![CDATA[Long]]></text></staticText>
+			<staticText><reportElement style="Head" x="105" y="16" width="110" height="12"/><text><![CDATA[Long, pattern]]></text></staticText>
+			<staticText><reportElement style="Head" x="215" y="16" width="130" height="12"/><text><![CDATA[BigInteger]]></text></staticText>
+			<staticText><reportElement style="Head" x="345" y="16" width="140" height="12"/><text><![CDATA[BigDecimal]]></text></staticText>
+			<staticText><reportElement style="Head" x="485" y="16" width="70" height="12"/><text><![CDATA[Narrowed]]></text></staticText>
+		</band></title>
+	<detail><band height="40">
+			<textField><reportElement x="0" y="0" width="105" height="12"/><textFieldExpression><![CDATA[$F{id}]]></textFieldExpression></textField>
+			<textField pattern="#,##0"><reportElement x="105" y="0" width="110" height="12"/><textFieldExpression><![CDATA[$F{id}]]></textFieldExpression></textField>
+			<textField><reportElement x="215" y="0" width="130" height="12"/><textFieldExpression><![CDATA[$F{code}]]></textFieldExpression></textField>
+			<textField><reportElement x="345" y="0" width="140" height="12"/><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField>
+			<textField><reportElement x="485" y="0" width="70" height="12"/><textFieldExpression><![CDATA[$F{units}]]></textFieldExpression></textField>
+			<textField><reportElement x="0" y="12" width="105" height="12"/><textFieldExpression><![CDATA[$F{id} + 1]]></textFieldExpression></textField>
+			<textField><reportElement x="105" y="12" width="110" height="12"/><textFieldExpression><![CDATA[$F{id}.equals($P{FIRST}) ? "first" : ($F{id} > $P{FIRST} ? "after" : "before")]]></textFieldExpression></textField>
+			<textField pattern="#,##0"><reportElement x="215" y="12" width="130" height="12"/><textFieldExpression><![CDATA[$F{code}.add($P{STEP})]]></textFieldExpression></textField>
+			<textField pattern="#,##0.00########"><reportElement x="345" y="12" width="140" height="12"/><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField>
+			<textField><reportElement x="485" y="12" width="70" height="12"/><textFieldExpression><![CDATA[$F{small}]]></textFieldExpression></textField>
+			<textField><reportElement x="0" y="24" width="105" height="12"/><textFieldExpression><![CDATA[$F{id} % 1000]]></textFieldExpression></textField>
+			<textField><reportElement x="105" y="24" width="110" height="12"/><textFieldExpression><![CDATA[$F{id} / 7L]]></textFieldExpression></textField>
+			<textField><reportElement x="215" y="24" width="130" height="12"/><textFieldExpression><![CDATA[$F{code}.divide($P{STEP})]]></textFieldExpression></textField>
+			<textField><reportElement x="345" y="24" width="140" height="12"/><textFieldExpression><![CDATA[$F{amount}.multiply($P{RATE})]]></textFieldExpression></textField>
+			<textField><reportElement x="485" y="24" width="70" height="12"/><textFieldExpression><![CDATA[$F{tiny}]]></textFieldExpression></textField>
+		</band></detail>
+	<summary><band height="52">
+			<textField><reportElement x="0" y="2" width="277" height="12"/><textFieldExpression><![CDATA["Sum " + $V{ids} + ", average " + $V{average}]]></textFieldExpression></textField>
+			<textField><reportElement x="277" y="2" width="278" height="12"/><textFieldExpression><![CDATA["From " + $V{lowest} + " to " + $V{highest} + ", " + $V{different} + " different"]]></textFieldExpression></textField>
+			<textField><reportElement x="0" y="14" width="277" height="12"/><textFieldExpression><![CDATA["Total " + $V{total}]]></textFieldExpression></textField>
+			<textField pattern="#,##0.000"><reportElement x="277" y="14" width="278" height="12"/><textFieldExpression><![CDATA[$V{total}]]></textFieldExpression></textField>
+			<textField><reportElement x="0" y="26" width="277" height="12"/><textFieldExpression><![CDATA["Mean " + $V{mean}]]></textFieldExpression></textField>
+			<textField pattern="#,##0"><reportElement x="277" y="26" width="278" height="12"/><textFieldExpression><![CDATA[$V{largest}]]></textFieldExpression></textField>
+			<textField><reportElement x="0" y="38" width="277" height="12"/><textFieldExpression><![CDATA["Units " + $V{unitTotal}]]></textFieldExpression></textField>
+			<textField><reportElement x="277" y="38" width="278" height="12"/><textFieldExpression><![CDATA["Small " + $V{smallTotal}]]></textFieldExpression></textField>
+		</band></summary>
+</jasperReport>

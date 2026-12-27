@@ -1,0 +1,239 @@
+[
+ {
+  "city": "Santo Domingo",
+  "item": "Ñame",
+  "amount": 30.5,
+  "day": "2026-03-01",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Santiago",
+  "item": "nabo",
+  "amount": 12,
+  "day": "2026-01-15",
+  "active": false,
+  "rows": null
+ },
+ {
+  "city": "santiago",
+  "item": "Nuez",
+  "amount": 12.0,
+  "day": "2026-02-20",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Ángeles",
+  "item": "ajo",
+  "amount": 7.25,
+  "day": null,
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Azua",
+  "item": "Ají",
+  "amount": 99,
+  "day": "2025-12-31",
+  "active": null,
+  "rows": [
+   {
+    "shop": "B",
+    "sku": "z9",
+    "qty": 3,
+    "price": 2.5
+   },
+   {
+    "shop": "A",
+    "sku": "é1",
+    "qty": 1,
+    "price": 10.0
+   },
+   {
+    "shop": "A",
+    "sku": "e2",
+    "qty": 7,
+    "price": 1.0
+   },
+   {
+    "shop": "C",
+    "sku": "É0",
+    "qty": 2,
+    "price": 2.0
+   },
+   {
+    "shop": "B",
+    "sku": "a-1",
+    "qty": 9,
+    "price": 0.5
+   },
+   {
+    "shop": "B",
+    "sku": "a1",
+    "qty": 4,
+    "price": 4.0
+   },
+   {
+    "shop": "A",
+    "sku": "a 1",
+    "qty": 5,
+    "price": 3.0
+   },
+   {
+    "shop": "C",
+    "sku": "ñ3",
+    "qty": 6,
+    "price": 1.5
+   },
+   {
+    "shop": "C",
+    "sku": "n4",
+    "qty": 8,
+    "price": 2.25
+   },
+   {
+    "shop": "A",
+    "sku": null,
+    "qty": 2,
+    "price": 9.0
+   }
+  ]
+ },
+ {
+  "city": null,
+  "item": "sin ciudad",
+  "amount": 1,
+  "day": "2026-05-05",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Ana",
+  "item": "zanahoria",
+  "amount": null,
+  "day": "2026-04-01",
+  "active": false,
+  "rows": null
+ },
+ {
+  "city": "San Juan",
+  "item": "maíz",
+  "amount": 45,
+  "day": "2026-01-01",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "San-Juan",
+  "item": "maiz",
+  "amount": 44,
+  "day": "2026-01-02",
+  "active": false,
+  "rows": null
+ },
+ {
+  "city": "SanJuan",
+  "item": "Maíz",
+  "amount": 43,
+  "day": "2026-01-03",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Samaná",
+  "item": "coco",
+  "amount": 60,
+  "day": "2026-06-01",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Samana",
+  "item": "Coco",
+  "amount": 61,
+  "day": "2026-06-02",
+  "active": false,
+  "rows": null
+ },
+ {
+  "city": "Ñandú",
+  "item": "ñame",
+  "amount": 15,
+  "day": "2026-02-02",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Nagua",
+  "item": "uva",
+  "amount": 15,
+  "day": "2026-02-02",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Nagua",
+  "item": "uva",
+  "amount": 15.0,
+  "day": "2026-02-01",
+  "active": null,
+  "rows": null
+ },
+ {
+  "city": "Óbolo",
+  "item": "oro",
+  "amount": 500,
+  "day": "2026-07-07",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "Oasis",
+  "item": "agua",
+  "amount": 500.01,
+  "day": "2026-07-08",
+  "active": false,
+  "rows": null
+ },
+ {
+  "city": "1.er piso",
+  "item": "llave",
+  "amount": 3,
+  "day": "2026-03-03",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "(bodega)",
+  "item": "caja",
+  "amount": 4,
+  "day": "2026-03-04",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": "bodega",
+  "item": "caja",
+  "amount": 5,
+  "day": "2026-03-05",
+  "active": true,
+  "rows": null
+ },
+ {
+  "city": null,
+  "item": null,
+  "amount": 8,
+  "day": null,
+  "active": null,
+  "rows": null
+ },
+ {
+  "city": "Santo Domingo",
+  "item": "Azúcar",
+  "amount": 30.5,
+  "day": "2026-03-02",
+  "active": true,
+  "rows": null
+ }
+]

@@ -26,13 +26,24 @@ pub const DOCX_LIST: &str = "ferroreport.export.docx.list";
 pub const PPTX_NOTES: &str = "ferroreport.export.pptx.notes";
 /// Report property: rows of texts laid out as a table are written as native PowerPoint tables.
 pub const PPTX_TABLES: &str = "ferroreport.export.pptx.tables";
+/// Element or band property: whether it is a native PowerPoint table, whatever the report's
+/// [`PPTX_TABLES`] says. `true` on a frame (or a table, list or crosstab): it is one table; on
+/// a text or a band: it is a row, or a part of one, of a table with those next to it. `false`:
+/// its texts are never in a table.
+pub const PPTX_TABLE: &str = "ferroreport.export.pptx.table";
 /// Report properties of the slide master's theme: `<prefix>dk1` ... `<prefix>folHlink` (colors),
 /// `<prefix>font.major`, `<prefix>font.minor`, `<prefix>name` and `<prefix>background`.
 pub const PPTX_THEME_PREFIX: &str = "ferroreport.export.pptx.theme.";
 /// Element property: the cell holds this formula (without `=`) instead of the text.
 pub const XLS_FORMULA: &str = "net.sf.jasperreports.export.xls.formula";
+/// Report property: with `false`, formulas are written without the value the report gives their
+/// cell. LibreOffice shows the stored values of a workbook when it opens it, and calculates only
+/// the formulas without one; Excel calculates them all either way. Programs that read workbooks
+/// without calculating find no value in those cells.
+pub const XLS_FORMULA_VALUES: &str = "ferroreport.export.xls.formula.values";
 /// Element property: the autofilter starts (`Start`), ends (`End`) or starts and ends
-/// (`Both`) at the element's cell.
+/// (`Both`) at the element's cell. It goes down to the last row of the detail, or to the row of an
+/// end under its headings.
 pub const XLS_AUTO_FILTER: &str = "net.sf.jasperreports.export.xls.auto.filter";
 /// Report property: the first row that scrolls (from 1); the rows above it are frozen.
 pub const XLS_FREEZE_ROW: &str = "net.sf.jasperreports.export.xls.freeze.row";
@@ -54,6 +65,7 @@ pub const XLS_DETECT_CELL_TYPE: &str = "net.sf.jasperreports.export.xls.detect.c
 pub(crate) const ELEMENT_PROPERTIES: &[&str] = &[
     DOCX_LIST,
     PPTX_NOTES,
+    PPTX_TABLE,
     XLS_FORMULA,
     XLS_AUTO_FILTER,
     XLS_FREEZE_ROW_EDGE,
@@ -314,6 +326,129 @@ impl CellHints {
     }
 }
 
+/// What a template says of an element with [`PPTX_TABLE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableMark {
+    /// It is a table.
+    Whole,
+    /// It is in a table, with the marked elements next to it.
+    Part,
+    /// It is not in a table.
+    No,
+}
+
+/// How a [`TableMark`] travels, since [`ElementHints`], [`CellHints`] and `Element` have no
+/// place for it in 1.x. In the template, an element's `hints.formula` is an [`Expr::Method`] with
+/// this name, whose target is an [`Expr::Lit`] with the mark and whose one argument, if it has
+/// one, is its formula. On a printed page, it is the `tooltip` of a [`LinkInfo`] that leads
+/// nowhere (so nothing else sees it), before its text or first in its frame.
+///
+/// [`LinkInfo`]: crate::print::LinkInfo
+const TABLE_MARK: &str = "\u{0}PptxTable";
+
+impl TableMark {
+    const NAMES: [(TableMark, &'static str); 3] = [
+        (TableMark::Whole, "\u{0}PptxTable=whole"),
+        (TableMark::Part, "\u{0}PptxTable=part"),
+        (TableMark::No, "\u{0}PptxTable=no"),
+    ];
+
+    fn name(self) -> &'static str {
+        Self::NAMES.iter().find(|(m, _)| *m == self).map_or("", |(_, n)| n)
+    }
+
+    fn from_name(name: &str) -> Option<TableMark> {
+        Self::NAMES.iter().find(|(_, n)| *n == name).map(|(m, _)| *m)
+    }
+
+    /// The value of the property: on something that is a table by itself (`whole`), or a part of
+    /// one.
+    pub(crate) fn parse(value: &str, whole: bool) -> Option<TableMark> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "true" if whole => Some(TableMark::Whole),
+            "true" => Some(TableMark::Part),
+            "false" => Some(TableMark::No),
+            _ => None,
+        }
+    }
+
+    /// The item that says it of what is printed in a box.
+    pub(crate) fn item(self, x: f32, y: f32, w: f32, h: f32) -> crate::print::PrintItem {
+        crate::print::PrintItem::Link(std::sync::Arc::new(crate::print::LinkInfo {
+            x,
+            y,
+            w,
+            h,
+            target: None,
+            tooltip: Some(self.name().to_string()),
+            anchor: None,
+            bookmark: 0,
+        }))
+    }
+}
+
+/// The mark a link of a page is, when it is no link.
+pub(crate) fn table_mark(link: &crate::print::LinkInfo) -> Option<TableMark> {
+    TableMark::from_name(link.tooltip.as_deref()?).filter(|_| link.target.is_none())
+}
+
+impl ElementHints {
+    /// The formula of the element, without its [`TableMark`].
+    pub(crate) fn formula(&self) -> Option<&Expr> {
+        match &self.formula {
+            Some(Expr::Method { name, args, .. }) if &**name == TABLE_MARK => args.first(),
+            f => f.as_ref(),
+        }
+    }
+
+    pub(crate) fn table_mark(&self) -> Option<TableMark> {
+        match &self.formula {
+            Some(Expr::Method { name, target, .. }) if &**name == TABLE_MARK => match &**target {
+                Expr::Lit(crate::value::Value::Str(s)) => TableMark::from_name(s),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_table_mark(&mut self, mark: TableMark) {
+        let formula = self.formula().cloned();
+        self.formula = Some(Expr::Method {
+            target: Box::new(Expr::Lit(crate::value::Value::str(mark.name()))),
+            name: TABLE_MARK.into(),
+            args: formula.into_iter().collect(),
+            safe: false,
+            property: false,
+        });
+    }
+}
+
+/// What [`CellHints::formula`] starts with when its cell is written without a value
+/// ([`XLS_FORMULA_VALUES`]).
+const NO_VALUE: char = '\u{0}';
+
+/// Marks the formula of an element as one written without a value: its fixed one, and the one
+/// its expression gives (see [`evaluated`]).
+pub(crate) fn without_value(hints: &mut ElementHints) {
+    if hints.formula.is_some() || hints.fixed.formula.is_some() {
+        hints.fixed.formula = Some(format!("{NO_VALUE}{}", hints.fixed.formula.take().unwrap_or_default()));
+    }
+}
+
+/// The formula an element's expression gives, marked as its `fixed` one is.
+pub(crate) fn evaluated(fixed: Option<&str>, v: &str) -> Option<String> {
+    let f = formula(v)?;
+    Some(if fixed.is_some_and(|f| f.starts_with(NO_VALUE)) { format!("{NO_VALUE}{f}") } else { f })
+}
+
+/// A formula as it is written, and whether the value of its cell goes with it.
+pub(crate) fn written(formula: &str) -> (&str, bool) {
+    match formula.strip_prefix(NO_VALUE) {
+        Some(f) => (f, false),
+        None => (formula, true),
+    }
+}
+
 /// A formula without its leading `=`, or `None` when empty.
 pub(crate) fn formula(v: &str) -> Option<String> {
     let v = v.trim();
@@ -393,29 +528,6 @@ pub(crate) struct TextLine<'a> {
     pub cells: Vec<Placed<'a>>,
 }
 
-/// A run of lines laid out as a table: as many texts on each line, starting where the texts of
-/// the first line start.
-#[derive(Debug)]
-pub(crate) struct TableRun<'a> {
-    /// Where each column starts and how wide it is (points).
-    pub columns: Vec<(f32, f32)>,
-    pub rows: Vec<TextLine<'a>>,
-    /// How many rows at the top are headings (repeated on each page in Word).
-    pub header_rows: usize,
-}
-
-/// A piece of a page in reading order: a line of texts, or lines that make a table.
-#[derive(Debug)]
-pub(crate) enum Block<'a> {
-    Line(TextLine<'a>),
-    Table(TableRun<'a>),
-}
-
-/// How far apart two starts may be and still be the same column (points).
-const COLUMN_TOLERANCE: f32 = 3.0;
-/// The most a gap between two rows of a table may be, in heights of the row above it.
-const ROW_GAP_LIMIT: f32 = 1.5;
-
 /// The texts of a page as lines, top to bottom (texts with the same top are on one line, as
 /// is a text starting above the middle of the line before it).
 pub(crate) fn lines<'a>(mut texts: Vec<Placed<'a>>) -> Vec<TextLine<'a>> {
@@ -434,77 +546,6 @@ pub(crate) fn lines<'a>(mut texts: Vec<Placed<'a>>) -> Vec<TextLine<'a>> {
         line.cells.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     out
-}
-
-fn is_header_cell(t: &CellInfo) -> bool {
-    matches!(t.tag, Some(crate::model::Tag::HeaderCell))
-}
-
-/// Whether a line has the columns of a table.
-fn fits(columns: &[(f32, f32)], line: &TextLine<'_>) -> bool {
-    line.cells.len() == columns.len() && line.cells.iter().zip(columns).all(|(c, (x, _))| (c.x - x).abs() <= COLUMN_TOLERANCE)
-}
-
-/// The lines of a page as blocks: runs of at least two lines with the same two or more
-/// columns are tables, the other lines stay lines.
-pub(crate) fn blocks<'a>(lines: Vec<TextLine<'a>>) -> Vec<Block<'a>> {
-    let mut out: Vec<Block<'a>> = Vec::new();
-    let mut pending: Option<TableRun<'a>> = None;
-    let close = |pending: &mut Option<TableRun<'a>>, out: &mut Vec<Block<'a>>| {
-        if let Some(mut run) = pending.take() {
-            if run.rows.len() >= 2 {
-                run.header_rows = header_rows(&run.rows);
-                out.push(Block::Table(run));
-            } else {
-                out.extend(run.rows.into_iter().map(Block::Line));
-            }
-        }
-    };
-    for line in lines {
-        if let Some(run) = pending.as_mut() {
-            let last = run.rows.last().expect("a run has rows");
-            let gap = line.top - last.bottom;
-            if fits(&run.columns, &line) && gap <= (last.bottom - last.top) * ROW_GAP_LIMIT {
-                run.rows.push(line);
-                continue;
-            }
-            close(&mut pending, &mut out);
-        }
-        if line.cells.len() >= 2 {
-            let columns = line.cells.iter().map(|c| (c.x, c.w)).collect();
-            pending = Some(TableRun { columns, rows: vec![line], header_rows: 0 });
-        } else {
-            out.push(Block::Line(line));
-        }
-    }
-    close(&mut pending, &mut out);
-    out
-}
-
-/// The heading rows of a table: those whose texts are all column headings, or a first row all
-/// in bold over rows that are not.
-fn header_rows(rows: &[TextLine<'_>]) -> usize {
-    let tagged = rows.iter().take_while(|r| r.cells.iter().all(|c| is_header_cell(c))).count();
-    if tagged > 0 {
-        return tagged;
-    }
-    let bold = |r: &TextLine<'_>| r.cells.iter().all(|c| c.font.bold);
-    match rows {
-        [first, second, ..] if bold(first) && !bold(second) => 1,
-        _ => 0,
-    }
-}
-
-/// The table's columns with their widths up to the next column (the last keeps its own).
-pub(crate) fn column_widths(columns: &[(f32, f32)]) -> Vec<f32> {
-    columns
-        .iter()
-        .enumerate()
-        .map(|(i, (x, w))| match columns.get(i + 1) {
-            Some((next, _)) => (next - x).max(*w).max(1.0),
-            None => w.max(1.0),
-        })
-        .collect()
 }
 
 /// The text of each line of a text with its styled pieces: (text, style) per piece.

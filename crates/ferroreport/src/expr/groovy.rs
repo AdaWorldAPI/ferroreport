@@ -622,7 +622,7 @@ fn number_method(v: &Value, name: &str, values: impl Fn() -> Result<Vec<Value>>)
                 _ => Value::Long(a / b),
             }
         }
-        "toInteger" => Value::Int(v.as_i64().unwrap_or(0) as i32),
+        "toInteger" => Value::Int(v.java_int().unwrap_or(0)),
         "toLong" => Value::Long(v.as_i64().unwrap_or(0)),
         "toDouble" => Value::Double(v.as_f64().unwrap_or(0.0)),
         "toFloat" => Value::Float(v.as_f64().unwrap_or(0.0) as f32),

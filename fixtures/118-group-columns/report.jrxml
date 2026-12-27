@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Groups in two columns: kept together from one column to the next, headers printed again on each column (isReprintHeaderOnEachColumn), footers that take the last row with them (preventOrphanFooter), a region that starts a page numbered 1 (isResetPageNumber) and orders that start a column. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="group-columns" pageWidth="420" pageHeight="300" columnWidth="185" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" columnCount="2" columnSpacing="10">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Bar" mode="Opaque" backcolor="#DCE6EF"/>
+	<field name="region" class="java.lang.String"/>
+	<field name="order" class="java.lang.Integer"/>
+	<field name="item" class="java.lang.String"/>
+	<field name="qty" class="java.lang.Integer"/>
+	<variable name="columnQty" class="java.lang.Integer" resetType="Column" calculation="Sum"><variableExpression><![CDATA[$F{qty}]]></variableExpression></variable>
+	<variable name="orderQty" class="java.lang.Integer" resetType="Group" resetGroup="order" calculation="Sum"><variableExpression><![CDATA[$F{qty}]]></variableExpression></variable>
+	<group name="region" isResetPageNumber="true" preventOrphanFooter="true" isReprintHeaderOnEachColumn="true">
+		<groupExpression><![CDATA[$F{region}]]></groupExpression>
+		<groupHeader><band height="16"><textField><reportElement style="Bar" x="0" y="1" width="185" height="13"/><textFieldExpression><![CDATA[$F{region}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter><band height="26"><textField><reportElement x="0" y="2" width="185" height="22"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{region} + " ends, " + $V{region_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<group name="half" isStartNewColumn="true">
+		<groupExpression><![CDATA[$F{order} == 108]]></groupExpression>
+	</group>
+	<group name="order" keepTogether="true" preventOrphanFooter="true" minDetailsToStartFromTop="2">
+		<groupExpression><![CDATA[$F{order}]]></groupExpression>
+		<groupHeader><band height="13"><textField><reportElement x="5" y="1" width="90" height="12"/><textElement><font isBold="true"/></textElement><textFieldExpression><![CDATA["Order " + $F{order}]]></textFieldExpression></textField><textField evaluationTime="Group" evaluationGroup="order"><reportElement x="95" y="1" width="90" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{orderQty}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter><band height="14"><textField><reportElement x="5" y="1" width="180" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{order_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<pageHeader><band height="14"><textField><reportElement x="0" y="0" width="380" height="12"/><textFieldExpression><![CDATA[$F{region} + ", page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField></band></pageHeader>
+	<columnHeader><band height="13"><textField><reportElement x="0" y="0" width="185" height="12"/><textFieldExpression><![CDATA["Column " + $V{COLUMN_NUMBER}]]></textFieldExpression></textField></band></columnHeader>
+	<detail><band height="12"><textField isStretchWithOverflow="true"><reportElement x="10" y="0" width="120" height="12"/><textFieldExpression><![CDATA[$F{item}]]></textFieldExpression></textField><textField><reportElement x="135" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{columnQty}]]></textFieldExpression></textField></band></detail>
+	<columnFooter><band height="13"><textField><reportElement x="0" y="1" width="185" height="12"/><textFieldExpression><![CDATA[$V{COLUMN_COUNT} + " rows, " + $V{columnQty}]]></textFieldExpression></textField></band></columnFooter>
+	<pageFooter><band height="14"><textField><reportElement x="0" y="1" width="380" height="12"/><textFieldExpression><![CDATA["After " + $F{item}]]></textFieldExpression></textField></band></pageFooter>
+</jasperReport>

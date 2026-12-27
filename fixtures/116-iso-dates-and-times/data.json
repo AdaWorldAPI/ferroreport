@@ -1,0 +1,44 @@
+[
+ {
+  "note": "java.time, zero seconds",
+  "at": "2026-03-05T10:30-04:00",
+  "stamp": "2026-03-05T10:30",
+  "hour": "10:30"
+ },
+ {
+  "note": "java.time, with seconds",
+  "at": "2026-03-05T10:30:15-04:00",
+  "stamp": "2026-03-05T10:30:15",
+  "hour": "10:30:15"
+ },
+ {
+  "note": "java.time, UTC",
+  "at": "2026-03-05T00:00Z",
+  "stamp": "2026-03-05T23:59Z",
+  "hour": "00:00"
+ },
+ {
+  "note": "ZonedDateTime",
+  "at": "2026-12-31T18:05-04:00[America/Santo_Domingo]",
+  "stamp": "2026-12-31T18:05",
+  "hour": "18:05Z"
+ },
+ {
+  "note": "java.sql.Time",
+  "at": "2026-03-05",
+  "stamp": "2026-03-05",
+  "hour": "16:45:00"
+ },
+ {
+  "note": "With fractions",
+  "at": "2026-03-05T10:30:15.5+05:30",
+  "stamp": "2026-03-05T10:30:15.1234567",
+  "hour": "10:30:15.25"
+ },
+ {
+  "note": "Nothing",
+  "at": null,
+  "stamp": null,
+  "hour": null
+ }
+]

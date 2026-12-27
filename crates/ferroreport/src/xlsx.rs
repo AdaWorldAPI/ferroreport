@@ -41,46 +41,110 @@ pub struct XlsxColumns {
     /// How wide the texts between two edges (left, right) are, in Excel's character widths,
     /// and whether they ask to fit their column ([`crate::office::XLS_AUTO_FIT_COLUMN`]).
     fits: HashMap<(i32, i32), Fit>,
+    /// Every text fits its column, unless it says otherwise.
+    fit_all: bool,
+    /// Where the panes are frozen, looked for while the height of the pages is known.
+    freeze: Freeze,
 }
 
 /// The widest text between two edges of the columns.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Fit {
     width: f32,
     /// Some text there asks for its column to fit it, or not to.
     asked: Option<bool>,
+    /// The longest text there, and its estimated width, while none asks: it is measured only
+    /// once one does.
+    longest: Option<Box<(f32, CellInfo)>>,
+}
+
+/// The first elements that freeze rows and columns ([`crate::office::XLS_FREEZE_ROW_EDGE`]),
+/// on whatever page they are.
+#[derive(Debug, Clone, Default)]
+struct Freeze {
+    /// The height of the pages; `None` when it was not given: only the first page is looked at
+    /// then, when it is written.
+    height: Option<i32>,
+    /// The rows of the pages seen so far.
+    rows: usize,
+    /// The first row that scrolls (from 0).
+    row: Option<usize>,
+    /// Where the first column that scrolls starts.
+    x: Option<i32>,
 }
 
 impl Default for XlsxColumns {
     fn default() -> XlsxColumns {
-        XlsxColumns { cuts: grid::Cuts::columns(), fits: HashMap::new() }
+        XlsxColumns { cuts: grid::Cuts::columns(), fits: HashMap::new(), fit_all: true, freeze: Freeze::default() }
     }
 }
 
-/// Excel's width (in characters of its default font, 11 points) of a text of this font.
-fn text_width(t: &CellInfo) -> f32 {
-    const DEFAULT_SIZE: f32 = 11.0;
+/// The font size (points) of a workbook's default font, Calibri, whose digits are the unit of
+/// column widths.
+const DEFAULT_FONT_SIZE: f32 = 11.0;
+
+/// About how wide a text is in that unit, by its number of characters.
+fn estimated_width(t: &CellInfo) -> f32 {
     const BOLD_FACTOR: f32 = 1.1;
     const PADDING: f32 = 2.0;
     let chars = t.text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
     let bold = if t.font.bold { BOLD_FACTOR } else { 1.0 };
-    chars * t.font.size / DEFAULT_SIZE * bold + PADDING
+    chars * t.font.size / DEFAULT_FONT_SIZE * bold + PADDING
+}
+
+/// How wide a column has to be for a text not to wrap in it, in Excel's unit, from the metrics
+/// of its fonts.
+fn text_width(t: &CellInfo, fonts: Option<&FontSet>) -> f32 {
+    /// The width of a digit of the default font and the room a cell keeps around its text, in
+    /// pixels, and the pixels of a point.
+    const DIGIT: f32 = 7.0;
+    const PADDING: f32 = 5.0;
+    const PIXELS_PER_POINT: f32 = 96.0 / 72.0;
+    /// Excel rounds the glyphs of small texts to whole pixels.
+    const ROUNDING: f32 = 1.03;
+    let measure = |fonts: &FontSet| -> Option<f32> {
+        let (mut widest, mut height) = (0.0f32, 0.0f32);
+        for line in crate::office::styled_lines(t) {
+            let mut width = 0.0;
+            for (text, style) in &line {
+                width += fonts.face(fonts.resolved(&style.font)?).fill_width(text, style.font.size);
+            }
+            widest = widest.max(width);
+            height += fonts.face(fonts.resolved(&t.font)?).line_height(t.font.size);
+        }
+        // A text that goes up or down takes the height of its lines.
+        Some(if matches!(t.rotation, Rotation::Left | Rotation::Right) { height } else { widest })
+    };
+    match fonts.and_then(measure) {
+        Some(points) => (points * PIXELS_PER_POINT * ROUNDING + PADDING) / DIGIT,
+        None => estimated_width(t),
+    }
 }
 
 /// The widest Excel column.
 const MAX_COLUMN_WIDTH: f32 = 255.0;
 
-fn measure(nodes: &[grid::Node<'_>], fits: &mut HashMap<(i32, i32), Fit>) {
+fn measure(nodes: &[grid::Node<'_>], fonts: Option<&FontSet>, all: bool, fits: &mut HashMap<(i32, i32), Fit>) {
     for n in nodes {
         match &n.what {
             What::Text(t) => {
                 let fit = fits.entry((n.x, n.x + n.w)).or_default();
-                fit.width = fit.width.max(text_width(t));
                 if let Some(asked) = t.hints.as_ref().and_then(|h| h.auto_fit) {
                     fit.asked = Some(asked || fit.asked == Some(true));
                 }
+                if fit.asked.unwrap_or(all) {
+                    if let Some(longest) = fit.longest.take() {
+                        fit.width = fit.width.max(text_width(&longest.1, fonts));
+                    }
+                    fit.width = fit.width.max(text_width(t, fonts));
+                } else {
+                    let width = estimated_width(t);
+                    if fit.longest.as_ref().is_none_or(|l| l.0 < width) {
+                        fit.longest = Some(Box::new((width, (*t).clone())));
+                    }
+                }
             }
-            What::Shape(_, children, _) => measure(children, fits),
+            What::Shape(_, children, _) => measure(children, fonts, all, fits),
         }
     }
 }
@@ -90,17 +154,78 @@ impl XlsxColumns {
         XlsxColumns::default()
     }
 
+    /// The columns of pages this tall (points): with their height known, an element can freeze
+    /// rows and columns on any page ([`crate::office::XLS_FREEZE_ROW_EDGE`]), not only on the
+    /// first one.
+    pub fn for_pages(page_height: f32) -> XlsxColumns {
+        let freeze = Freeze { height: Some(page_height.round() as i32), ..Freeze::default() };
+        XlsxColumns { freeze, ..XlsxColumns::default() }
+    }
+
+    /// The columns of a report with these settings, which say whether every text is measured.
+    pub(crate) fn for_report(office: &crate::office::OfficeSettings, page_height: f32) -> XlsxColumns {
+        XlsxColumns { fit_all: office.xls_auto_fit_column, ..XlsxColumns::for_pages(page_height) }
+    }
+
     /// Takes the edges of one page.
     pub fn add(&mut self, items: &[PrintItem]) {
+        self.add_page(items, None, None);
+    }
+
+    /// Takes the edges of one page, of another height than the others when given, its texts
+    /// measured with `fonts`.
+    pub(crate) fn add_page(&mut self, items: &[PrintItem], height: Option<i32>, fonts: Option<&FontSet>) {
         let nodes = grid::nodes(items);
         grid::add_x_cuts(&nodes, NATURE, &mut self.cuts);
-        measure(&nodes, &mut self.fits);
+        measure(&nodes, fonts, self.fit_all, &mut self.fits);
+        self.freeze.add(&nodes, height);
     }
 }
 
+impl Freeze {
+    /// Looks for the elements that freeze rows and columns on the next page.
+    fn add(&mut self, nodes: &[grid::Node<'_>], height: Option<i32>) {
+        fn any(nodes: &[grid::Node<'_>]) -> bool {
+            nodes.iter().any(|n| match &n.what {
+                What::Text(t) => t.hints.as_ref().is_some_and(|h| h.freeze_row.is_some() || h.freeze_column.is_some()),
+                What::Shape(_, children, _) => any(children),
+            })
+        }
+        let Some(height) = self.height.and(height.or(self.height)) else { return };
+        if self.row.is_some() && self.x.is_some() {
+            return;
+        }
+        if any(nodes) {
+            let mut cuts = grid::Cuts::columns();
+            grid::add_x_cuts(nodes, NATURE, &mut cuts);
+            let (row, col) = frozen(&grid::layout(nodes, &mut cuts, height, NATURE));
+            self.row = self.row.or(row.map(|r| self.rows + r));
+            self.x = self.x.or(col.map(|c| cuts.offsets[c]));
+        }
+        self.rows += grid::row_count(nodes, height, NATURE);
+    }
+}
+
+/// The first row and column that scroll (from 0) on a page, where its first elements that
+/// freeze rows and columns say.
+fn frozen(g: &grid::PageGrid<'_>) -> (Option<usize>, Option<usize>) {
+    use crate::office::{ColumnEdge, RowEdge};
+    let (mut row, mut col) = (None, None);
+    for (ri, cells) in g.cells.iter().enumerate() {
+        for (ci, cell) in cells.iter().enumerate() {
+            let Cell::Element { node, rows: rs, cols: cs, .. } = cell else { continue };
+            let What::Text(t) = &node.what else { continue };
+            let Some(h) = &t.hints else { continue };
+            row = row.or(h.freeze_row.map(|e| ri + if e == RowEdge::Bottom { *rs } else { 0 }));
+            col = col.or(h.freeze_column.map(|e| ci + if e == ColumnEdge::Right { *cs } else { 0 }));
+        }
+    }
+    (row, col)
+}
+
 impl crate::fill::PageSink for XlsxColumns {
-    fn page(&mut self, page: crate::print::PrintPage, _fonts: &FontSet) -> crate::Result<()> {
-        self.add(&page.items);
+    fn page(&mut self, page: crate::print::PrintPage, fonts: &FontSet) -> crate::Result<()> {
+        self.add_page(&page.items, None, Some(fonts));
         Ok(())
     }
 }
@@ -109,33 +234,33 @@ impl crate::fill::PageSink for XlsxColumns {
 /// the report is small enough to be written from them without a second pass.
 pub(crate) struct FirstPass {
     columns: XlsxColumns,
-    kept: Option<Vec<crate::print::PrintPage>>,
-    items: usize,
+    kept: crate::pagination::Keep,
 }
 
 /// Most elements kept from the first pass (about 100 MB of pages).
 pub(crate) const KEEP_ITEMS: usize = 100_000;
 
 impl FirstPass {
-    pub fn new() -> FirstPass {
-        FirstPass { columns: XlsxColumns::new(), kept: Some(Vec::new()), items: 0 }
+    pub fn new(columns: XlsxColumns, kept: crate::pagination::Keep) -> FirstPass {
+        FirstPass { columns, kept }
     }
 
     /// The columns, and the pages if they were all kept.
-    pub fn done(self) -> (XlsxColumns, Option<Vec<crate::print::PrintPage>>) {
-        (self.columns, self.kept)
+    pub fn done(self) -> (XlsxColumns, Option<crate::pagination::KeptPages>) {
+        (self.columns, self.kept.pages)
     }
 }
 
 impl crate::fill::PageSink for FirstPass {
-    fn page(&mut self, page: crate::print::PrintPage, _fonts: &FontSet) -> crate::Result<()> {
-        self.columns.add(&page.items);
-        self.items += page.items.len();
-        if self.items > KEEP_ITEMS {
-            self.kept = None;
-        } else if let Some(kept) = &mut self.kept {
-            kept.push(page);
-        }
+    fn page(&mut self, page: crate::print::PrintPage, fonts: &FontSet) -> crate::Result<()> {
+        self.columns.add_page(&page.items, None, Some(fonts));
+        self.kept.push(page, None);
+        Ok(())
+    }
+
+    fn strip(&mut self, page: crate::print::PrintPage, height: f32, fonts: &FontSet) -> crate::Result<()> {
+        self.columns.add_page(&page.items, Some(height.round() as i32), Some(fonts));
+        self.kept.push(page, Some(height));
         Ok(())
     }
 }
@@ -168,9 +293,15 @@ pub struct XlsxStream<W: std::io::Write> {
     office: crate::office::OfficeSettings,
     /// The texts' widths, for columns that fit them.
     fits: HashMap<(i32, i32), Fit>,
+    freeze: Freeze,
     /// The cells the autofilter starts and ends at (row from 1, column from 0).
     filter_start: Option<(usize, usize)>,
     filter_end: Option<(usize, usize)>,
+    /// The last row whose filter end is not on a heading row, and the last row of data.
+    filter_end_row: Option<usize>,
+    data_end: Option<usize>,
+    /// The page being written goes on in the next strip (see [`crate::pagination`]).
+    stripped: bool,
     /// The sheet has formulas: Excel calculates them when it opens the workbook.
     formulas: bool,
 }
@@ -260,8 +391,12 @@ impl<W: std::io::Write> XlsxStream<W> {
             head: Some(SheetHead { landscape, width }),
             office: crate::office::OfficeSettings::default(),
             fits: columns.fits,
+            freeze: columns.freeze,
             filter_start: None,
             filter_end: None,
+            filter_end_row: None,
+            data_end: None,
+            stripped: false,
             formulas: false,
         })
     }
@@ -328,101 +463,130 @@ impl<W: std::io::Write> XlsxStream<W> {
         self.zip.write(sheet.as_bytes()).map_err(io)
     }
 
-    /// The widths of the columns: those of the report's layout, or, for a column that fits
-    /// its texts, the width of the widest text that is in it alone.
+    /// The widths of the columns: those of the report's layout, or, for the columns that fit
+    /// their texts, those of the widest ones. A text that is in one column alone gives its
+    /// width; then the merged ones, those over fewer columns first: over columns with no text
+    /// of their own, those share its width as the layout does; over others, all of them are
+    /// widened until the text fits.
     fn column_widths(&self) -> Vec<f32> {
-        let mut widths: Vec<f32> = (0..self.xcuts.spans()).map(|i| self.xcuts.size(i) as f32 / 6.0).collect();
-        let mut fitted: Vec<Option<f32>> = vec![None; widths.len()];
+        let layout: Vec<f32> = (0..self.xcuts.spans()).map(|i| self.xcuts.size(i) as f32 / 6.0).collect();
+        let mut fitted: Vec<Option<f32>> = vec![None; layout.len()];
+        let mut merged = Vec::new();
+        let mut others = Vec::new();
         for (&(left, right), fit) in &self.fits {
-            if !fit.asked.unwrap_or(self.office.xls_auto_fit_column) {
+            let (first, last) = (self.xcuts.index(left), self.xcuts.index(right).min(layout.len()));
+            if last <= first {
                 continue;
             }
-            let (first, last) = (self.xcuts.index(left), self.xcuts.index(right));
-            if last == first + 1 && first < widths.len() {
-                let w = fit.width.min(MAX_COLUMN_WIDTH);
-                fitted[first] = Some(fitted[first].map_or(w, |f: f32| f.max(w)));
+            if !fit.asked.unwrap_or(self.office.xls_auto_fit_column) {
+                others.push((first, last));
+            } else if last == first + 1 {
+                fitted[first] = Some(fitted[first].map_or(fit.width, |f: f32| f.max(fit.width)));
+            } else {
+                merged.push((last - first, first, fit.width));
             }
         }
-        for (w, f) in widths.iter_mut().zip(fitted) {
-            if let Some(f) = f {
-                *w = f;
+        merged.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        for (n, first, width) in merged {
+            let last = first + n;
+            // Columns that hold other texts keep at least the width they have for them.
+            let shared = fitted[first..last].iter().any(|f| f.is_some()) || others.iter().any(|&(a, b)| a >= first && b <= last);
+            let now: f32 = (first..last).map(|i| fitted[i].unwrap_or(layout[i])).sum();
+            if now <= 0.0 || (shared && width <= now) {
+                continue;
+            }
+            for i in first..last {
+                fitted[i] = Some(fitted[i].unwrap_or(layout[i]) * width / now);
             }
         }
-        widths
+        layout.into_iter().zip(fitted).map(|(w, f)| f.map_or(w, |f| f.min(MAX_COLUMN_WIDTH))).collect()
     }
 
     /// Writes the rows of one page.
     pub fn add(&mut self, items: &[PrintItem], fonts: &FontSet) -> crate::Result<()> {
-        self.add_page(items, fonts, None)
+        self.add_page(items, fonts, None, None)
     }
 
     /// The first row and column that scroll (from 0): the report's properties, else the edges
-    /// of the first elements of the first page that ask for them.
-    fn freeze(&self, g: &grid::PageGrid<'_>, first: usize) -> (usize, usize) {
-        use crate::office::{ColumnEdge, RowEdge};
-        let mut row = self.office.xls_freeze_row.map(|r| r as usize - 1);
-        let mut col = self.office.xls_freeze_column.map(|c| c as usize);
-        for (ri, cells) in g.cells.iter().enumerate() {
-            for (ci, cell) in cells.iter().enumerate() {
-                let Cell::Element { node, rows: rs, cols: cs, .. } = cell else { continue };
-                let What::Text(t) = &node.what else { continue };
-                let Some(h) = &t.hints else { continue };
-                if row.is_none() {
-                    row = h.freeze_row.map(|e| first + ri + if e == RowEdge::Bottom { *rs } else { 0 });
-                }
-                if col.is_none() {
-                    col = h.freeze_column.map(|e| ci + if e == ColumnEdge::Right { *cs } else { 0 });
-                }
-            }
-        }
-        (row.unwrap_or(0), col.unwrap_or(0))
+    /// of the first elements that ask for them. `first`: the first page, laid out, looked at
+    /// when the pass that found the columns did not look for them.
+    fn frozen(&self, first: Option<&grid::PageGrid<'_>>) -> (usize, usize) {
+        let (row, col) = match first {
+            Some(g) if self.freeze.height.is_none() => frozen(g),
+            _ => (self.freeze.row, self.freeze.x.map(|x| self.xcuts.index(x))),
+        };
+        let own_row = self.office.xls_freeze_row.map(|r| r as usize - 1);
+        let own_col = self.office.xls_freeze_column.map(|c| c as usize);
+        (own_row.or(row).unwrap_or(0), own_col.or(col).unwrap_or(0))
     }
 
-    /// Where the autofilter starts and ends, and whether the page has formulas.
+    /// Where the autofilter starts and ends, the last row of data, and whether the page has
+    /// formulas.
     fn office_cells(&mut self, g: &grid::PageGrid<'_>, first: usize) {
         use crate::office::FilterEdge;
         for (ri, cells) in g.cells.iter().enumerate() {
+            let row = first + ri + 1;
+            let (mut starts, mut end) = (false, None);
             for (ci, cell) in cells.iter().enumerate() {
-                let Cell::Element { node, cols: cs, .. } = cell else { continue };
+                let Cell::Element { node, rows: rs, cols: cs, .. } = cell else { continue };
+                if node.data {
+                    self.data_end = self.data_end.max(Some(first + ri + rs));
+                }
                 let What::Text(t) = &node.what else { continue };
                 let Some(h) = &t.hints else { continue };
                 self.formulas |= h.formula.is_some();
-                let at = (first + ri + 1, ci);
-                match h.auto_filter {
-                    Some(FilterEdge::Start) => {
-                        self.filter_start.get_or_insert(at);
-                    }
-                    Some(FilterEdge::End) => self.filter_end = Some((at.0, ci + cs - 1)),
-                    Some(FilterEdge::Both) => {
-                        self.filter_start.get_or_insert(at);
-                        self.filter_end = Some((at.0, ci + cs - 1));
-                    }
-                    None => {}
+                if matches!(h.auto_filter, Some(FilterEdge::Start | FilterEdge::Both)) {
+                    self.filter_start.get_or_insert((row, ci));
+                    starts = true;
                 }
+                if matches!(h.auto_filter, Some(FilterEdge::End | FilterEdge::Both)) {
+                    self.filter_end = Some((row, ci + cs - 1));
+                    end = Some(first + ri + rs);
+                }
+            }
+            // On a heading row (where the filter starts, on every page that repeats it) the end
+            // only names the last column; anywhere else it is also the last row.
+            if !starts {
+                self.filter_end_row = end.or(self.filter_end_row);
             }
         }
     }
 
-    /// The range of the autofilter: from its start to its end column, down to the last row.
+    /// The range of the autofilter: from its start to its end column, down to the last row of
+    /// data, so that totals under it are neither filtered nor sorted: the last row of a detail
+    /// band, or the row of a filter end under the headings when it is further down. A report
+    /// with neither gives no other end than the last row of the sheet.
     fn filter_range(&self) -> Option<String> {
         let (row, col) = self.filter_start?;
         let end_col = self.filter_end.map_or(col, |(_, c)| c).max(col);
-        let last = self.row_no.max(row);
+        let last = self.data_end.max(self.filter_end_row).filter(|&r| r > row).unwrap_or(self.row_no.max(row));
         Some(format!("{}{row}:{}{last}", column_name(col), column_name(end_col)))
     }
 
-    fn add_page(&mut self, items: &[PrintItem], fonts: &FontSet, book_links: Option<&BookPageLinks>) -> crate::Result<()> {
+    /// `strip`: the height of a strip of the page (see [`crate::pagination`]), when it is not whole.
+    fn add_page(
+        &mut self,
+        items: &[PrintItem],
+        fonts: &FontSet,
+        book_links: Option<&BookPageLinks>,
+        strip: Option<i32>,
+    ) -> crate::Result<()> {
+        if !(strip.is_some() && self.stripped) {
+            self.pages_done += 1;
+        }
+        self.stripped = strip.is_some();
+        let page = self.pages_done - 1;
         let nodes = grid::nodes(items);
-        let g = grid::layout(&nodes, &mut self.xcuts, self.height, NATURE);
+        let g = grid::layout(&nodes, &mut self.xcuts, strip.unwrap_or(self.height), NATURE);
         if self.row_no + g.cells.len() > MAX_ROWS {
             return Err(crate::Error::Limit(format!(
                 "the report has more rows than a sheet holds ({MAX_ROWS}): page {} would go past the last one. \
                  Export it as CSV, or in parts",
-                self.pages_done + 1
+                self.pages_done
             )));
         }
         if self.head.is_some() {
-            let freeze = self.freeze(&g, self.row_no);
+            let freeze = self.frozen(Some(&g));
             self.write_head(freeze)?;
         }
         self.office_cells(&g, self.row_no);
@@ -441,7 +605,7 @@ impl<W: std::io::Write> XlsxStream<W> {
                     Cell::Empty(style) => (styles.shape_xf(style, style.boxed), String::new()),
                     Cell::Element { node, rows: rs, cols: cs, style } => {
                         if let What::Shape(e, _, drawn) = &node.what {
-                            pictures.add(fonts, e, drawn, node.w, node.h, ci, first + ri, *cs, *rs, self.pages_done);
+                            pictures.add(fonts, e, drawn, node.w, node.h, ci, first + ri, *cs, *rs, page);
                         }
                         if *rs > 1 || *cs > 1 {
                             let _ = writeln!(
@@ -531,7 +695,6 @@ impl<W: std::io::Write> XlsxStream<W> {
         }
         drop(g);
         self.row_no = row_no;
-        self.pages_done += 1;
         self.zip.write(self.rows.as_bytes()).map_err(io)
     }
 
@@ -563,17 +726,13 @@ impl<W: std::io::Write> XlsxStream<W> {
 
     fn close_sheet(&mut self) -> crate::Result<()> {
         if self.head.is_some() {
-            let freeze = (
-                self.office.xls_freeze_row.map_or(0, |r| r as usize - 1),
-                self.office.xls_freeze_column.map_or(0, |c| c as usize),
-            );
-            self.write_head(freeze)?;
+            self.write_head(self.frozen(None))?;
         }
         let mut end = String::new();
         if self.pages_done == 0 {
             // A report without pages: JasperReports still writes one empty row the height of a
             // page, and no anchor for it.
-            let xf = self.styles.xf(0, Color::WHITE, 0, 0, "wrapText=\"true\"", false);
+            let xf = self.styles.xf(0, None, 0, 0, "wrapText=\"true\"", false);
             let _ = writeln!(
                 end,
                 "<row r=\"1\" customHeight=\"1\" ht=\"{}\">\n<c r=\"A1\" s=\"{xf}\" t=\"inlineStr\"/>\n</row>",
@@ -637,6 +796,10 @@ impl<W: std::io::Write> XlsxStream<W> {
 impl<W: std::io::Write> crate::fill::PageSink for XlsxStream<W> {
     fn page(&mut self, page: crate::print::PrintPage, fonts: &FontSet) -> crate::Result<()> {
         self.add(&page.items, fonts)
+    }
+
+    fn strip(&mut self, page: crate::print::PrintPage, height: f32, fonts: &FontSet) -> crate::Result<()> {
+        self.add_page(&page.items, fonts, None, Some(height.round() as i32))
     }
 }
 
@@ -737,10 +900,10 @@ pub(crate) struct SheetPart<'a> {
 }
 
 impl SheetPart<'_> {
-    pub(crate) fn columns(&self) -> XlsxColumns {
-        let mut columns = XlsxColumns::new();
+    pub(crate) fn columns(&self, fonts: &FontSet, office: &crate::office::OfficeSettings) -> XlsxColumns {
+        let mut columns = XlsxColumns::for_report(office, self.format.1);
         for page in self.pages {
-            columns.add(&page.items);
+            columns.add_page(&page.items, None, Some(fonts));
         }
         columns
     }
@@ -902,7 +1065,7 @@ pub fn write_xlsx(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -
             }
             let mut sheet = XlsxStream::start(
                 zip,
-                part.columns(),
+                part.columns(fonts, &doc.office),
                 &part.name,
                 (width, height, landscape),
                 options.clone(),
@@ -912,7 +1075,7 @@ pub fn write_xlsx(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -
             .office(&doc.office);
             sheet.anchors.push((page_anchor(index), "$A$1".into()));
             for page in part.pages {
-                sheet.add_page(&page.items, fonts, Some(&book_links))?;
+                sheet.add_page(&page.items, fonts, Some(&book_links), None)?;
             }
             let info;
             (zip, styles, info) = sheet.finish_sheet()?;
@@ -921,9 +1084,9 @@ pub fn write_xlsx(doc: &PrintDocument, fonts: &FontSet, options: &XlsxOptions) -
         write_workbook(&mut zip, &styles, &written)?;
         return zip.finish().map_err(io);
     }
-    let mut columns = XlsxColumns::new();
+    let mut columns = XlsxColumns::for_report(&doc.office, doc.page_height);
     for page in &doc.pages {
-        columns.add(&page.items);
+        columns.add_page(&page.items, None, Some(fonts));
     }
     let mut out =
         XlsxStream::new(Vec::new(), columns, &doc.name, doc.page_width, doc.page_height, doc.landscape, options.clone())?
@@ -1133,7 +1296,8 @@ impl Styles {
                     Border::Sides(b) => self.border(b),
                     Border::Diagonal { up, pen } => self.diagonal(up, pen),
                 };
-                (self.xf(0, style.back.unwrap_or(Color::WHITE), border, 0, "wrapText=\"true\"", false), String::new())
+                // An opaque element's own background, over that of the frame around it.
+                (self.xf(0, e.back.or(style.back), border, 0, "wrapText=\"true\"", false), String::new())
             }
         }
     }
@@ -1164,8 +1328,11 @@ impl Styles {
         Self::intern(&mut self.borders, &mut self.lookup, xml)
     }
 
-    fn xf(&mut self, font: usize, back: Color, border: usize, numfmt: usize, alignment: &str, locked: bool) -> usize {
-        let key = format!("{font}|{}|{border}|{numfmt}|{alignment}|{locked}", hex(back));
+    /// A cell format, added when new. Cells without a background are filled in white, and have
+    /// formats of their own, apart from those of opaque white elements, as in JasperReports.
+    fn xf(&mut self, font: usize, back: Option<Color>, border: usize, numfmt: usize, alignment: &str, locked: bool) -> usize {
+        let key = format!("{font}|{}|{border}|{numfmt}|{alignment}|{locked}", back.map(hex).unwrap_or_default());
+        let back = back.unwrap_or(Color::WHITE);
         if let Some(&i) = self.index.get(&key) {
             return i;
         }
@@ -1187,7 +1354,7 @@ impl Styles {
             return xf;
         }
         let border = self.border(boxed);
-        let xf = self.xf(0, style.back.unwrap_or(Color::WHITE), border, 0, "wrapText=\"true\"", false);
+        let xf = self.xf(0, style.back, border, 0, "wrapText=\"true\"", false);
         if plain {
             self.plain = Some(xf);
         }
@@ -1237,18 +1404,17 @@ impl Styles {
         };
         let alignment = format!("wrapText=\"true\" horizontal=\"{horizontal}\" vertical=\"{vertical}\"{rotation}");
         let hints = t.hints.as_deref();
-        let formula = hints.and_then(|h| h.formula.as_deref());
+        let formula = hints.and_then(|h| h.formula.as_deref()).map(crate::office::written);
         let number = t.number.filter(|n| (options.detect_cell_type || formula.is_some()) && n.is_finite());
         let numfmt = match (number, hints.and_then(|h| h.xls_pattern.as_deref()), &t.pattern) {
             (Some(_), Some(code), _) => Self::intern(&mut self.numfmts, &mut self.lookup, code.to_string()) + FIRST_NUMFMT,
             (Some(_), None, Some(p)) => self.numfmt(p),
             _ => 0,
         };
-        let back = style.back.unwrap_or(Color::WHITE);
-        let xf = self.xf(font, back, border, numfmt, &alignment, true);
+        let xf = self.xf(font, style.back, border, numfmt, &alignment, true);
         let content = match (formula, number) {
-            (Some(f), Some(n)) => format!("<f>{}</f><v>{}</v>", escape(f), java_double(n)),
-            (Some(f), None) => format!("<f>{}</f>", escape(f)),
+            (Some((f, true)), Some(n)) => format!("<f>{}</f><v>{}</v>", escape(f), java_double(n)),
+            (Some((f, _)), _) => format!("<f>{}</f>", escape(f)),
             (None, Some(n)) => format!("<v>{}</v>", java_double(n)),
             (None, None) => match () {
                 _ if t.text.is_empty() => String::new(),
@@ -1606,6 +1772,97 @@ pub(crate) fn encode_png(width: u32, height: u32, samples: &[u8], gray: bool, al
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The worksheet and the styles of a report without rows, and its CSV.
+    fn exported(template: &str) -> (String, String, String) {
+        let report = crate::parse(template).unwrap();
+        let mut r = crate::Renderer::new();
+        let doc = r.fill(&report, &[], crate::params_from_json(&report, &serde_json::json!({})).unwrap()).unwrap();
+        let parts = crate::zip::tests::read(&write_xlsx(&doc, &r.fonts, &XlsxOptions::default()).unwrap());
+        let part = |name: &str| String::from_utf8(parts.iter().find(|(n, _)| n == name).unwrap().1.clone()).unwrap();
+        (part("xl/worksheets/sheet1.xml"), part("xl/styles.xml"), crate::csv::write_csv(&doc, &Default::default()))
+    }
+
+    fn title(elements: &str) -> String {
+        format!(
+            r#"<jasperReport name="t" whenNoDataType="AllSectionsNoDetail" pageWidth="200" pageHeight="100" columnWidth="200" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"><title><band height="100">{elements}</band></title></jasperReport>"#
+        )
+    }
+
+    /// The number of a cell's format.
+    fn format_of(sheet: &str, cell: &str) -> usize {
+        let at = sheet.split(&format!("<c r=\"{cell}\" s=\"")).nth(1).unwrap_or_else(|| panic!("no cell {cell}"));
+        at.split('"').next().unwrap().parse().unwrap()
+    }
+
+    /// The fill color of a cell format.
+    fn fill_of(styles: &str, xf: usize) -> String {
+        let xfs = styles.split("<cellXfs>").nth(1).unwrap();
+        let line = xfs.trim_start().lines().nth(xf).unwrap();
+        let fill: usize = line.split("fillId=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        let line = styles.split("<fills>").nth(1).unwrap().trim_start().lines().nth(fill).unwrap();
+        line.split("rgb=\"").nth(1).unwrap().split('"').next().unwrap().to_string()
+    }
+
+    #[test]
+    fn opaque_white_and_no_background_are_two_formats() {
+        let text = |y: u32, mode: &str| {
+            format!(r#"<staticText><reportElement{mode} x="0" y="{y}" width="200" height="20"/><text>a</text></staticText>"#)
+        };
+        let (sheet, styles, _) =
+            exported(&title(&[text(0, ""), text(20, r##" mode="Opaque" backcolor="#FFFFFF""##), text(40, "")].concat()));
+        let [a, b, c] = ["A1", "A2", "A3"].map(|cell| format_of(&sheet, cell));
+        assert_eq!(a, c);
+        assert_ne!(a, b);
+        assert_eq!(fill_of(&styles, a), "FFFFFFFF");
+        assert_eq!(fill_of(&styles, b), "FFFFFFFF");
+    }
+
+    #[test]
+    fn lines_are_opaque_in_a_frame() {
+        let frame = |line: &str| {
+            title(&format!(
+                r##"<frame><reportElement mode="Opaque" x="0" y="0" width="200" height="40" backcolor="#CCCCCC"/><line><reportElement{line} x="50" y="10" width="100" height="1"/></line></frame>"##
+            ))
+        };
+        for (line, color) in [("", "FFFFFFFF"), (r#" mode="Transparent""#, "FFCCCCCC"), (r##" backcolor="#FF0000""##, "FFFF0000")]
+        {
+            let (sheet, styles, _) = exported(&frame(line));
+            assert_eq!(fill_of(&styles, format_of(&sheet, "B2")), color, "{line}");
+            assert_eq!(fill_of(&styles, format_of(&sheet, "A2")), "FFCCCCCC", "{line}");
+        }
+    }
+
+    #[test]
+    fn the_last_column_footers_of_a_table_are_in_a_frame() {
+        // The cell below the first column's footer, shorter than those of the columns beside it,
+        // is on the frame's bottom edge, as the one before it is.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/72-page-footer-no-stretch");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let report = crate::parse(&read("report.jrxml")).unwrap();
+        let records = crate::data::records_from_json(&report, &serde_json::from_str(&read("data.json")).unwrap()).unwrap();
+        let mut r = crate::Renderer::new();
+        let doc = r.fill(&report, &records, crate::params_from_json(&report, &serde_json::json!({})).unwrap()).unwrap();
+        let parts = crate::zip::tests::read(&write_xlsx(&doc, &r.fonts, &XlsxOptions::default()).unwrap());
+        let sheet = String::from_utf8(parts.iter().find(|(n, _)| n == "xl/worksheets/sheet1.xml").unwrap().1.clone()).unwrap();
+        assert_eq!(format_of(&sheet, "C57"), format_of(&sheet, "B57"));
+        // On the pages before, the column footers are the page's own, without a frame.
+        assert_ne!(format_of(&sheet, "C19"), format_of(&sheet, "B19"));
+    }
+
+    #[test]
+    fn empty_texts_have_their_place_in_csv() {
+        let text = |x: u32, y: u32, text: &str| {
+            format!(
+                r#"<staticText><reportElement x="{x}" y="{y}" width="50" height="20"/><text><![CDATA[{text}]]></text></staticText>"#
+            )
+        };
+        let (.., csv) = exported(&title(&[text(0, 0, "a"), text(0, 20, ""), text(50, 20, ""), text(0, 40, "b")].concat()));
+        assert_eq!(csv, "a,\n,\nb,\n");
+        // A row with nothing to write, not even a comma, is no row.
+        let (.., csv) = exported(&title(&[text(0, 0, "a"), text(0, 20, ""), text(0, 40, "b")].concat()));
+        assert_eq!(csv, "a\nb\n");
+    }
 
     /// Our workbook parts for a fixture, next to the ones JasperReports 6.20 wrote for it
     /// (kept in `fixtures/<name>/jasper-xlsx/`, so this runs without Java).

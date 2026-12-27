@@ -11,7 +11,10 @@ APPROXIMATE file (charts, which follow JFreeChart's look without copying it pixe
 only need the same page count; they are reported as APPROX. Diff images
 (red = only in Jasper, blue = only in ferroreport) are written next to the PDFs.
 
-Usage: tools/compare.py [--oracle PATH] [--dpi N] [--only NAME] [--out DIR]
+With --explain, a fixture that differs also lists the words only one of the two printed there
+(page, position in points, text): enough to see what moved without opening the pictures.
+
+Usage: tools/compare.py [--oracle PATH] [--dpi N] [--only NAME[,NAME...]] [--out DIR] [--explain]
 """
 
 import argparse
@@ -56,6 +59,39 @@ def rasterize(pdf: Path, dpi: int, prefix: Path) -> list:
     for m in messages:
         print(f"pdftoppm ({pdf.name}): {m}", file=sys.stderr)
     return pages
+
+
+def words(pdf: Path) -> list:
+    """Every word of a PDF as (page, y, x, text), positions rounded to half a point."""
+    html = subprocess.run(["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True,
+                          errors="replace").stdout
+    found, page = [], 0
+    for line in html.splitlines():
+        if "<page " in line:
+            page += 1
+        m = re.search(r'<word xMin="([\d.-]+)" yMin="([\d.-]+)"[^>]*>(.*?)</word>', line)
+        if m:
+            x, y = (round(float(v) * 2) / 2 for v in m.groups()[:2])
+            found.append((page, y, x, m.group(3)))
+    return found
+
+
+def explain(jasper: Path, ours: Path, limit: int = 60) -> list:
+    """The words printed at a place where the other engine printed something else. Half a point
+    of difference in the position is taken as the same place."""
+    a, b = words(jasper), words(ours)
+
+    def missing(these, others):
+        near = {(p, y + dy, x + dx, t) for p, y, x, t in others
+                for dy in (-0.5, 0, 0.5) for dx in (-0.5, 0, 0.5)}
+        return [w for w in these if w not in near]
+
+    lines = sorted([(*w, "jasper only") for w in missing(a, b)]
+                   + [(*w, "ferroreport only") for w in missing(b, a)])
+    shown = [f"    page {p}  y {y:6.1f}  x {x:6.1f}  {who:<16} {text}" for p, y, x, text, who in lines[:limit]]
+    if len(lines) > limit:
+        shown.append(f"    ... and {len(lines) - limit} more words")
+    return shown or ["    the same words at the same places: the difference is in lines, colors, images or glyphs"]
 
 
 def load(path: Path) -> np.ndarray:
@@ -120,6 +156,26 @@ def fixture_args(fx: Path, out: Path) -> list:
     return args
 
 
+def reference_env(fx: Path) -> dict:
+    """The environment of the reference run (tools/oracle/run.sh) of fixture `fx`."""
+    env = dict(os.environ)
+    # Groovy templates need JasperReports on Java 17 (ORACLE_JAVA_GROOVY): its Groovy 4.0.8
+    # cannot compile on Java 21. The rest run on the default Java, whose dates (Java 21)
+    # are the ones ferroreport follows.
+    if os.environ.get("ORACLE_JAVA_GROOVY") and 'language="groovy"' in (fx / "report.jrxml").read_text(errors="replace"):
+        env["ORACLE_JAVA"] = os.environ["ORACLE_JAVA_GROOVY"]
+    # A fixture's own JasperReports font extension, which goes on the class path. jasper-fonts is
+    # one for the reference run alone: it names the system's font files by their full path, which
+    # ferroreport takes from fonts.txt.
+    for extension in ("jasper-extension", "jasper-fonts"):
+        if (fx / extension).is_dir():
+            env["ORACLE_CLASSPATH"] = str(fx / extension)
+    # The locale of the Java runtime, which decides where Java breaks lines of Thai (java-locale).
+    if (fx / "java-locale").exists():
+        env["ORACLE_LOCALE"] = (fx / "java-locale").read_text().strip()
+    return env
+
+
 def run(cmd: list, cwd=None, env=None) -> tuple:
     t0 = time.perf_counter()
     p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
@@ -131,7 +187,8 @@ def main() -> int:
     ap.add_argument("--oracle", default=os.environ.get("JASPER_ORACLE", str(ROOT / "tools" / "oracle" / "run.sh")))
     ap.add_argument("--bin", default=str(ROOT / "target" / "release" / "ferroreport"))
     ap.add_argument("--dpi", type=int, default=100)
-    ap.add_argument("--only")
+    ap.add_argument("--only", help="only the fixtures whose name contains this (several: a,b)")
+    ap.add_argument("--explain", action="store_true", help="list the words that differ")
     ap.add_argument("--out", default=str(ROOT / "target" / "compare"))
     args = ap.parse_args()
 
@@ -139,7 +196,8 @@ def main() -> int:
     out_root.mkdir(parents=True, exist_ok=True)
     results = []
     for fx in sorted((ROOT / "fixtures").iterdir()):
-        if not (fx / "report.jrxml").exists() or (args.only and args.only not in fx.name):
+        if not (fx / "report.jrxml").exists() or (
+                args.only and not any(o in fx.name for o in args.only.split(","))):
             continue
         out = out_root / fx.name
         out.mkdir(exist_ok=True)
@@ -154,15 +212,7 @@ def main() -> int:
             cmd.append(str(params))
         # Run Jasper from the fixture directory so relative resource paths resolve there.
         # A fixture filled from a database needs a JDBC driver for the reference run.
-        # Groovy templates need JasperReports on Java 17 (ORACLE_JAVA_GROOVY): its Groovy 4.0.8
-        # cannot compile on Java 21. The rest run on the default Java, whose dates (Java 21)
-        # are the ones ferroreport follows.
-        env = dict(os.environ)
-        if os.environ.get("ORACLE_JAVA_GROOVY") and 'language="groovy"' in (fx / "report.jrxml").read_text(errors="replace"):
-            env["ORACLE_JAVA"] = os.environ["ORACLE_JAVA_GROOVY"]
-        # A fixture's own JasperReports font extension (font sets), as fontsets.txt below.
-        if (fx / "jasper-extension").is_dir():
-            env["ORACLE_CLASSPATH"] = str(fx / "jasper-extension")
+        env = reference_env(fx)
         pj, tj = run(cmd, cwd=fx, env=env) if not (fx / "data.sql").exists() else (None, 0.0)
         cmd = [args.bin, "render", str(fx / "report.jrxml"), "-o", str(ours_pdf), "-q", "--now", NOW]
         po, to = run(cmd + fixture_args(fx, out))
@@ -204,6 +254,8 @@ def main() -> int:
             status = "MATCH" if row.get("match") else ("ERROR" if "error" in row else ("SKIP " if "skipped" in row else "DIFF "))
         detail = row.get("error") or row.get("skipped") or (f"pages {row.get('pages_jasper')}/{row.get('pages_ferroreport')}, worst diff {row.get('worst_page_diff')}")
         print(f"{status}  {fx.name:<32} {detail}")
+        if args.explain and status == "DIFF " and jasper_pdf.exists() and ours_pdf.exists():
+            print("\n".join(explain(jasper_pdf, ours_pdf)))
 
     (out_root / "results.json").write_text(json.dumps(results, indent=2))
     ok = sum(1 for r in results if r.get("match"))

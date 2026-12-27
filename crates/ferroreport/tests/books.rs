@@ -181,3 +181,40 @@ fn a_part_evaluated_at_the_end_of_an_unknown_group_is_refused() {
     let err = ferroreport::parse(&book).unwrap_err().to_string();
     assert!(err.contains("evaluationGroup=\"nope\""), "{err}");
 }
+
+/// A book that ignores pagination: each part is one page as tall as its content, but the one
+/// given `IS_IGNORE_PAGINATION` false; the book counts the pages there are.
+#[test]
+fn parts_ignore_pagination_as_their_book_says() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/102-ignore-pagination-book");
+    let source = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+    let rows: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("data.json")).unwrap()).unwrap();
+    let doc = fill(&dir, "report.jrxml", rows.clone()).unwrap();
+    let heights: Vec<f32> = doc.pages.iter().map(|p| p.size().unwrap().1).collect();
+    // The part's margins, header and footer, and its rows of 20 points: 20 rows twice, 15 on two
+    // pages of 260 and then on one, and 3 twice.
+    let tall = |rows: usize| (20 + 30 + 20 * rows + 26 + 20) as f32;
+    assert_eq!(heights, [tall(20), tall(20), 260.0, 260.0, tall(15), tall(3), tall(3)]);
+    assert_eq!(lines(&doc.pages[1]).last().unwrap(), "Page 1, 2 of 7");
+    assert_eq!(lines(&doc.pages[3]).last().unwrap(), "Page 2, 4 of 7");
+
+    // The parameter wins over the book's attribute, and reaches its parts.
+    let mut r = Renderer::new().resource_dir(&dir);
+    let mut pages = |params: serde_json::Value| r.render_document_json(&source, &rows, &params, Format::Xlsx).unwrap().pages;
+    assert_eq!(pages(serde_json::json!({})), 7);
+    assert_eq!(pages(serde_json::json!({ "IS_IGNORE_PAGINATION": false })), 10);
+
+    // A part whose report has the attribute ignores pagination in a book that does not.
+    let part = std::fs::read_to_string(dir.join("zone.jrxml")).unwrap().replacen(
+        "name=\"zone\"",
+        "name=\"zone\" isIgnorePagination=\"true\"",
+        1,
+    );
+    let book = source.replace("isIgnorePagination=\"true\"", "");
+    let render = |part: &str| {
+        let mut r = Renderer::new().resource("zone.jrxml", part.as_bytes().to_vec());
+        r.render_document_json(&book, &rows, &serde_json::json!({}), Format::Pdf).unwrap().pages
+    };
+    assert_eq!(render(&part), 7);
+    assert_eq!(render(&part.replace("isIgnorePagination=\"true\"", "")), 10);
+}

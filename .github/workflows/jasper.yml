@@ -1,0 +1,94 @@
+name: JasperReports
+
+# Every fixture rendered by this build and by JasperReports itself, the pages compared pixel by
+# pixel (tools/compare.py) and the XLSX and CSV byte by byte (tools/compare_sheets.py): what the
+# README promises, checked on each pull request. It fails when a fixture that is not marked
+# APPROXIMATE differs, or a sheet for a reason not in compare_sheets.py; the diff pictures and
+# the workbooks are in the `jasper` artifact. Push to a branch named jasper/<something> to run it without a pull request.
+on:
+  pull_request:
+    paths-ignore:
+      - "site/**"
+      - "**.md"
+  push:
+    branches: ["jasper/**"]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only the fixtures whose name contains one of these (a,b)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jasper-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  jasper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # The dates ferroreport follows are those of Java 21; the Groovy of JasperReports 6.20.6
+      # cannot compile there, so its fixtures run on Java 17. The last one listed is the default.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - uses: actions/cache@v4
+        id: jars
+        with:
+          path: target/jasper-lib
+          key: jasper-lib-${{ hashFiles('tools/oracle/pom.xml') }}
+      - name: Download JasperReports
+        if: steps.jars.outputs.cache-hit != 'true'
+        run: |
+          for attempt in 1 2 3; do
+            mvn -B -q -f tools/oracle/pom.xml dependency:copy-dependencies \
+              -DoutputDirectory="$PWD/target/jasper-lib" && exit 0
+            sleep $((attempt * 30))
+          done
+          exit 1
+      - run: cargo build --release -p ferroreport-cli
+      - run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q poppler-utils fonts-dejavu fonts-freefont-ttf > /dev/null
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pillow
+      - name: Compare every fixture with JasperReports
+        env:
+          JASPER_LIB: ${{ github.workspace }}/target/jasper-lib
+          ONLY: ${{ inputs.only }}
+        run: |
+          export ORACLE_JAVA_GROOVY="$JAVA_HOME_17_X64/bin/java"
+          status=0
+          python3 tools/compare.py --explain ${ONLY:+--only "$ONLY"} > compare.txt 2>&1 || status=$?
+          cat compare.txt
+          { echo '```'; cat compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Compare their XLSX and CSV
+        if: ${{ !cancelled() && !inputs.only }}
+        env:
+          JASPER_LIB: ${{ github.workspace }}/target/jasper-lib
+        run: |
+          export ORACLE_JAVA_GROOVY="$JAVA_HOME_17_X64/bin/java"
+          status=0
+          python3 tools/compare_sheets.py > sheets.txt 2>&1 || status=$?
+          cat sheets.txt
+          { echo '```'; cat sheets.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: jasper
+          path: |
+            target/compare
+            target/compare-sheets
+          retention-days: 7

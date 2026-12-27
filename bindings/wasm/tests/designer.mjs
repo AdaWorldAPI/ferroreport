@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import {
   fromWire, toWire, bands, detectFields, sampleRows, ensureField, insertOrdered, make, child, kids, blankReport,
   newElement, setMainText, readBorders, writeBorders, effectiveStyle, pageInfo, setPage, sampleFor, declaredFields,
+  groupExpression, groupParts, groupName, addGroup, renameGroup, moveGroup, removeGroup, alignPlaces, distributePlaces,
+  BARCODES, barcodeOf, newBarcode, setBarcodeKind, mainExpression,
 } from "../../../site/designer/model.js";
 
 const require = createRequire(import.meta.url);
@@ -72,5 +74,91 @@ insertOrdered(r, make("style", { name: "s" }));
 assert.deepEqual(r.children.map((c) => c.tag), ["style", "field", "title", "detail"]);
 assert.deepEqual(declaredFields(r).map((f) => f.name), ["a"]);
 assert.equal(kids(r, "field").length, 1);
+
+// Groups: added inside the ones there are, with bands of their own; a group without one has a place for it.
+const grouped = () => fromWire(engine.toTree(`<jasperReport name="g" pageWidth="300" pageHeight="300" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+  <dataset name="other"><field name="x"/><variable name="v" resetType="Group" class="java.lang.Integer" calculation="Count" resetGroup="city"><expression><![CDATA[$F{x}]]></expression></variable><group name="city"><expression><![CDATA[$F{x}]]></expression></group></dataset>
+  <field name="city" class="java.lang.String"/><field name="amount" class="java.lang.Double"/>
+  <variable name="shown" resetType="Group" class="java.lang.Double" calculation="Sum" resetGroup="city"><expression><![CDATA[$F{amount}]]></expression></variable>
+  <variable name="base" resetType="Group" class="java.lang.Double" calculation="Sum" resetGroup="city"><expression><![CDATA[$F{amount}]]></expression></variable>
+  <variable name="worked" resetType="Group" class="java.lang.Double" resetGroup="city"><expression><![CDATA[$V{base} * 2]]></expression></variable>
+  <variable name="elsewhere" resetType="Group" class="java.lang.Double" calculation="Sum" resetGroup="city"><expression><![CDATA[$F{amount}]]></expression></variable>
+  <variable name="cities" class="java.lang.Integer" calculation="Count" incrementType="Group" incrementGroup="city"><expression><![CDATA[$F{city}]]></expression></variable>
+  <group name="city"><expression><![CDATA[$F{city}]]></expression>
+    <groupFooter><band height="20">
+      <element kind="textField" x="0" y="0" width="60" height="20"><expression><![CDATA[$V{shown}]]></expression></element>
+      <element kind="textField" x="60" y="0" width="60" height="20"><expression><![CDATA[$V{worked}]]></expression></element>
+      <element kind="textField" x="120" y="0" width="60" height="20"><expression><![CDATA[$V{elsewhere}]]></expression></element>
+    </band></groupFooter></group>
+  <detail><band height="20">
+    <element kind="textField" x="0" y="0" width="60" height="20" evaluationTime="Group" evaluationGroup="city"><expression><![CDATA[$V{elsewhere}]]></expression></element>
+    <element kind="textField" x="60" y="0" width="60" height="20"><expression><![CDATA[$V{city_COUNT}]]></expression></element>
+    <element kind="staticText" x="120" y="0" width="60" height="20"><text><![CDATA[$V{city_COUNT}]]></text></element>
+  </band></detail></jasperReport>`));
+const data = [{ city: "Bani", amount: 1 }, { city: "Bani", amount: 2 }, { city: "Moca", amount: 5 }];
+const csv = (t) => Buffer.from(engine.render(engine.fromTree(toWire(t)), data, {}, { format: "csv" })).toString();
+const g1 = grouped();
+const city = kids(g1, "group")[0];
+assert.deepEqual(bands(g1).filter((b) => b.group).map((b) => [b.kind, b.group, !!b.node]), [["groupHeader", "city", false], ["groupFooter", "city", true]]);
+const header = bands(g1).find((b) => b.kind === "groupHeader").create();
+assert.deepEqual([header.attrs.height, city.children.map((c) => c.tag)], ["0", ["expression", "groupHeader", "groupFooter"]]);
+assert.equal(groupName(g1, "city"), "city 2");
+assert.equal(groupName(g1, "ci{t}y", city), "city");
+const inner = addGroup(g1, groupName(g1, "amount"), "$F{amount}", [newElement("textField", 0, 0, 50, 20)]);
+assert.deepEqual(kids(g1, "group").map((g) => g.attrs.name), ["city", "amount"]);
+assert.ok(g1.children.indexOf(inner) < g1.children.findIndex((c) => c.tag === "detail"));
+assert.equal(groupParts(inner).length, 1);
+assert.deepEqual([moveGroup(g1, inner, -1), moveGroup(g1, inner, -1)], [true, false]);
+assert.deepEqual(kids(g1, "group").map(groupExpression), ["$F{amount}", "$F{city}"]);
+moveGroup(g1, inner, 1);
+const before = csv(grouped());
+// Renamed everywhere it is named, and only there: not in the texts, nor in the other dataset's own group.
+const g2 = grouped();
+renameGroup(g2, kids(g2, "group")[0], "town $&");
+const renamed = engine.fromTree(toWire(g2));
+assert.equal((renamed.match(/(resetGroup|incrementGroup|evaluationGroup)="town \$&amp;"/g) || []).length, 6, renamed);
+assert.ok(renamed.includes("<expression><![CDATA[$V{town $&_COUNT}]]>") && renamed.includes("<text><![CDATA[$V{city_COUNT}]]>"), renamed);
+assert.equal((renamed.match(/"city"/g) || []).length, 3, renamed); // the field, and the group of the dataset with its total
+assert.equal(csv(g2), before);
+// Removed with the totals only it showed; the ones used elsewhere go over the whole report.
+const g3 = grouped();
+assert.deepEqual(removeGroup(g3, kids(g3, "group")[0]), { parts: 3, removed: ["shown", "worked", "base"], kept: ["elsewhere"] });
+const without = engine.fromTree(toWire(g3));
+assert.ok(!/resetGroup="city"|incrementGroup|evaluationGroup|incrementType/.test(without.slice(without.indexOf("</dataset>"))), without);
+assert.ok(without.includes('evaluationTime="Report"') && without.includes("$V{REPORT_COUNT}") && without.includes('resetGroup="city"'), without);
+assert.deepEqual(csv(g3).trim().split(/\r?\n/).map((l) => l.split(",").slice(0, 2)), [["8.0", "1"], ["8.0", "2"], ["8.0", "3"]]);
+
+// Arranging: edges, middles, and the same space between parts.
+const places = [{ x: 10, y: 5, w: 20, h: 10 }, { x: 50, y: 0, w: 31, h: 20 }, { x: 35, y: 8, w: 5, h: 5 }];
+const moved = (how) => alignPlaces(places, how).map((g) => (["left", "center", "right"].includes(how) ? g.x : g.y));
+assert.deepEqual(["left", "center", "right", "top", "middle", "bottom"].map(moved), [[10, 10, 10], [36, 30, 43], [61, 50, 76], [0, 0, 0], [5, 0, 8], [10, 0, 15]]);
+assert.deepEqual(distributePlaces(places, "x").map((g) => g.x), [10, 50, 38]);
+assert.deepEqual(distributePlaces([{ x: 0, y: 0, w: 1, h: 10 }, { x: 0, y: 90, w: 1, h: 10 }, { x: 0, y: 12, w: 1, h: 10 }, { x: 0, y: 14, w: 1, h: 10 }], "y").map((g) => g.y), [0, 90, 30, 60]);
+
+// Barcodes: every type the designer offers draws its sample value, and goes to .ferro and back.
+for (const [kind, { sample }] of Object.entries(BARCODES)) {
+  const page = blankReport();
+  const bc = newBarcode("QRCode", 0, 0, 160, 60, '"x"');
+  assert.deepEqual([barcodeOf(bc).kind, barcodeOf(bc).comp.attrs.errorCorrectionLevel, mainExpression(bc)], ["QRCode", "M", '"x"']);
+  setBarcodeKind(bc, kind);
+  setMainText(bc, `"${sample}"`);
+  const band = child(page, "title");
+  band.attrs.height = "60";
+  band.children.push(bc);
+  const xml = engine.fromTree(toWire(page));
+  assert.ok(new RegExp(`<element kind="component" x="0" y="0" width="160" height="60">\\s*<component kind="barcode4j:${kind}"${kind === "QRCode" ? ' errorCorrectionLevel="M"' : ""}>\\s*<codeExpression><!\\[CDATA\\["${sample}"\\]\\]></codeExpression>`).test(xml), xml);
+  const html = Buffer.from(engine.render(xml, [{}], {}, { format: "html" })).toString();
+  assert.ok(/<path[^>]* d="M/.test(html), `${kind} draws ${sample}`);
+  const title = (x) => x.slice(x.indexOf("<title"), x.indexOf("</title>"));
+  assert.equal(title(engine.fromTree(engine.toTree(engine.fromTree(toWire(page), "ferro")))), title(xml), `${kind} in .ferro`);
+}
+// Another type keeps the settings it has too, and drops the others.
+const bars = newBarcode("Code39", 0, 0, 100, 40, "$F{sku}");
+Object.assign(barcodeOf(bars).comp.attrs, { checksumMode: "add", textPosition: "none", moduleWidth: "1", wideFactor: "2" });
+setBarcodeKind(bars, "EAN13");
+assert.deepEqual(barcodeOf(bars).comp.attrs, { kind: "barcode4j:EAN13", moduleWidth: "1", textPosition: "none", checksumMode: "add" });
+setBarcodeKind(bars, "QRCode");
+assert.deepEqual([barcodeOf(bars).comp.attrs, mainExpression(bars)], [{ kind: "barcode4j:QRCode", errorCorrectionLevel: "M" }, "$F{sku}"]);
+assert.equal(barcodeOf(make("element", { kind: "component" }, [make("component", { kind: "constructor" })])), null);
 
 console.log("ok: designer model");

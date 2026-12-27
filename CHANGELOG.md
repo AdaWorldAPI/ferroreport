@@ -4,7 +4,185 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.12.0
+
+The largest release so far. Pages break, groups stay together, rows sort and HTML lists read as in
+JasperReports, which now renders every test template next to ferroreport on each pull request.
+Word documents that flow have real headers, links and tables; PowerPoint gets native tables with
+merged cells; Excel and reports without pages have no length limit. The designer adds groups,
+several parts at once and barcodes, and numbers keep every digit. No public Rust type or
+signature changes, but some output does: where ferroreport did not do what JasperReports does
+(breaks, groups, subreports near the bottom of a page, `<sortField>` and `<filterExpression>`,
+which were ignored), reports that use it come out different from 1.11.0.
+
+- **JasperReports in CI**: a workflow renders every fixture with JasperReports 6.20.6 and with
+  ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
+  byte). `tools/oracle/pom.xml` lists the jars, `tools/compare.py --explain` names the words that
+  moved, and `tools/compare_sheets.py` says which rows and cells differ. The one fixture with a
+  known difference (hyphenation, which JasperReports does not do) is listed in it with the reason.
+- **Groups kept together** (`keepTogether="true"`): when the page or column ends inside the group,
+  what it has printed goes to the next one with it, as in JasperReports. It was ignored, as were
+  `minDetailsToStartFromTop`, `preventOrphanFooter`, `footerPosition` (`StackAtBottom`,
+  `ForceAtBottom`, `CollateAtBottom`), `isResetPageNumber` and `isReprintHeaderOnEachColumn`: they
+  all do what they say now. In subreports and tables too, where `isStartNewPage`,
+  `isReprintHeaderOnEachPage` and `minHeightToStartNewPage` were ignored as well.
+- **Sorted rows** (`<sortField>`): the rows are put in order before the report is filled, by fields
+  or variables, ascending or descending, texts as in a dictionary (`Ángel` next to `angel`, and in
+  Spanish `Ñame` after `Nube`), in the report and in the subdatasets of tables,
+  lists, charts and crosstabs. It was ignored. `SORT_FIELDS` among the parameters adds more. A
+  report that sorts keeps all its rows in memory.
+- **`<filterExpression>`** leaves rows out of a dataset, and `REPORT_MAX_COUNT` among the
+  parameters stops after that many, both after sorting. Both were ignored.
+- A page footer that prints a field shows the last row of its page, not the first of the next one,
+  when the page ends before a row. A second detail band that goes to the next page, and a row that
+  moves there because it may not be split, count in the page totals where JasperReports counts them.
+- A group nested in one that starts a page does not start another one right after its header.
+- **Designer: groups** (#102). Group the rows by a field, or by the month or year of a date: the
+  group gets an area before and after its rows, a name, and settings (start on a new page, print
+  its start again on every page, room to start, keep on one page). Groups can be
+  reordered and removed; removing one takes out the totals only it showed and leaves nothing that
+  names it. A group opened without a header or footer has a place for them.
+- **Designer: several parts at once** (#100). Shift or Ctrl + click, a rectangle on empty paper,
+  Ctrl+A, or Space and Tab from the keyboard; then move, delete, duplicate, copy, cut and paste
+  them together, align them, space them evenly, and give them the same width or height. Every
+  action is one step of undo.
+- **Designer: barcodes and QR codes** (#103). Add and edit the 15 barcode4j and ZXing types the
+  engine draws, with their value as text and fields; the page draws the real barcode with the
+  first row of the data.
+- **Designer on small screens:** the page and its panels fit a phone's screen (they did not fit
+  below about 800 pixels).
+- Converting a template to `.ferro` no longer writes the line breaks inside an empty band
+  as a text (`groupFooter 0 := "\n\t"`).
+- **PowerPoint: native tables with merged cells** (#302). With `ferroreport.export.pptx.tables`,
+  table components, crosstabs, headings of two levels and totals that take several columns are
+  one table, with `gridSpan` and `rowSpan`. Texts keep the place they have in the PDF,
+  turned texts stay turned, and links in a table are kept.
+- **PowerPoint: say what is a table** (#310). The new property `ferroreport.export.pptx.table`
+  (`true` or `false`) on a band, frame, table, list, crosstab or text decides it, whatever is
+  detected. With `ferroreport.export.pptx.tables`, texts that are only aligned (a form's labels
+  and values, bullets and their texts, addresses side by side) are not taken for a table any more.
+- **PowerPoint:** a report that ignores pagination gets the native tables and the theme its
+  template asks for; they were left out.
+- **Whole numbers keep every digit.** A `java.lang.Long` above 2^53 lost its last digits
+  (9007199254740993 printed as 9007199254740992), in fields, parameters, group keys and sums; so
+  did `java.math.BigInteger`, which now holds 28 digits instead of stopping at 9223372036854775807.
+  The average of a `Long` variable divides as whole numbers, as JasperReports does.
+  `BigInteger.divide` drops the fraction.
+- The average of a `BigDecimal` variable whose sum has more than 16 digits keeps as many as the
+  sum, and a half is rounded up, as in JasperReports; it was cut to 16.
+- A number with 16 or 17 digits in the JSON (`0.30000000000000004`, as Java and JavaScript write a
+  double) could be read as the double next to it. It is now read exactly.
+- A JSON number too large for an `Integer`, `Short` or `Byte` field is narrowed as Java does, which
+  is what JasperReports prints; it stopped at the limit of an int. The same number as a string is
+  an error, and so is `"NaN"`, which gave 0.
+- A `BigDecimal` with a fraction longer than 28 digits is rounded instead of failing the report.
+- **Dates without seconds**, as Java writes them when they are zero (`2026-03-05T10:30-04:00`,
+  `2026-03-05T10:30Z`), with a zone's name after the offset or with an offset such as `-0400`, are
+  accepted in date fields, parameters and `--now`.
+- **`java.sql.Time` fields** accept `10:30`, `10:30:00` and `10:30:00.5`, with or without an offset.
+  Before, only full dates.
+- **An empty input is no rows**: `-d -` with nothing on standard input (what the Java library writes
+  for an empty list), an empty `-d` file and a Python generator that gives nothing print the
+  report's `whenNoDataType`, instead of the error "expected a JSON array of objects".
+- `SimpleDateFormat.format()` of a null date makes the expression null, as in JasperReports,
+  instead of failing the report.
+- With `--db`, a decimal parameter that is a whole number of more than 15 digits reaches SQLite and
+  SQL Server with all of them.
+- Java library: a `BigInteger` larger than a long is sent with all its digits.
+- **Word that flows** (`--docx-flow` and its other names) now looks like the report. Only this
+  mode changes: Word documents laid out by pages, the default, are the same.
+  - The page header and page footer are Word's own, repeated on every page, with `PAGE` and
+    `NUMPAGES` fields where the report prints the page number and the total. The first page has its
+    own when the report's is different (a `printWhenExpression` on `$V{PAGE_NUMBER}`, or a title
+    printed above the header). A header or footer whose values change along the report stays in
+    the text, once, as before. The report's `background` goes behind the text of every page (#301).
+  - Links and anchors work: web pages, other files, anchors and pages, on texts and images (#301).
+  - Lines, rectangles and frames are drawn as borders and backgrounds of paragraphs, rows and
+    cells; a frame around several lines is a table of one cell (#301, #307).
+  - Tables keep the report's padding, row heights and empty cells, and only the borders the
+    report has (they had a black grid). Group headings and totals between rows are rows of the
+    same table, crosstab headings span their rows, and elements side by side stay side by side
+    (#307).
+  - `pages` (`render_document`, `renderDocument`, the CLI) is an estimate of Word's pages from the
+    heights of what is written, instead of always 1 (#308).
+  - Numbered lists start from the number the report prints (each started from 1).
+- **Excel, beyond the first page** (#303): `freeze.row.edge` and `freeze.column.edge` freeze the
+  panes at the first element that asks for it on any page, not only on the first one.
+  `auto.fit.column` measures texts with the metrics of their font instead of counting characters,
+  and texts over several columns widen the columns they cover until they fit. LibreOffice shows
+  the value stored with a formula instead of calculating it: the report property
+  `ferroreport.export.xls.formula.values="false"` writes formulas without one, so it calculates
+  them (Excel does either way).
+- **The autofilter ends at the last row of data** (#309): totals, group footers after the last row
+  and page footers are left out, so sorting does not move them and `SUBTOTAL` can be used in them.
+  A filter `End` under the headings (on a field of the detail, as in JasperReports, or on a total)
+  is the last row of the range. It used to go down to the last row of the sheet.
+- **Reports without pages, of any length** (#305): `isIgnorePagination` had a limit of 8,000,000
+  points (about 500,000 rows), after which the report was cut into pages, and positions rounded to
+  half a point near it. There is no limit now. Excel and ODS are written as they are filled (long
+  reports read their rows twice, ODS three times, as with pages) and CSV and HTML keep only their
+  text in memory: 500,000 rows peak at 120 MB in XLSX and 62 MB in CSV. PDF, Word, PowerPoint and
+  ODT, and report books, still hold the whole page.
+- **Report books honor `isIgnorePagination`** (#305) and `IS_IGNORE_PAGINATION`: each part is one page
+  as tall as its content, unless the part is given the parameter as `false`; a part whose report has
+  the attribute does so in any book.
+- Reports without pages follow JasperReports in what they did not: page and column breaks, groups
+  that start a page or column, and titles and summaries on pages of their own are ignored (they
+  made more pages), and the footers go under the last band's own height, not right under its last
+  text, so the page can be a few points taller than in 1.11.0. Fixtures 101 and 102 compare both
+  with JasperReports.
+- `new JREmptyDataSource(n)` with more than a million rows is an error: a count of billions took
+  all the memory and ended the process, the HTTP server's included.
+- A PDF417 barcode with `minColumns="0"` has one column, instead of ending in an internal error.
+- Rust: `XlsxColumns::for_pages(height)` finds frozen panes on every page for code that makes the two
+  passes itself; `pagination::UNPAGED_HEIGHT` is no longer a limit, nor used.
+- **Page and column breaks** (`<break>`) end the page or column where they are, as in
+  JasperReports: what is under them in the band goes on the next one. Before, the whole band
+  printed and the page ended after it, and breaks in subreports did nothing. A break at the top of
+  a page does nothing, and a report without pages ignores them (#284).
+- **Table footers** that do not fit under the last row go on the next page without the column
+  header above them, and the column footer prints once before them (#286).
+- **Subreports and tables that start near the bottom of the page**, with room for their title or
+  headers but no row, print those and their footers there and go on on the next page, instead of
+  moving whole. `PAGE_NUMBER`, `PAGE_COUNT` and `COLUMN_COUNT` in a one-column subreport now
+  count its own pages; they stayed at the first one's (#283).
+- A band that ends at the bottom of the page with a subreport, a frame or a crosstab in it, and
+  space under it that does not fit, takes one page more, as in JasperReports (#285).
+- **HTML lists**: `type` (`a`, `A`, `i`, `I`) and `start` number ordered lists; the lines of an
+  item after its first keep its indent in the PDF; empty items print no bullet. In DOCX, ODT,
+  PPTX, CSV and XLSX their text is the one JasperReports writes: a list that starts a text comes
+  after a line break, and only the first line of an item is indented (#276).
+- When a title leaves no room for the page or column header, they start on the next page.
+- An element that stretches with its band ends, where the page cuts the band, as far above the cut
+  as it was designed above the band's bottom.
+- **CSV**: an empty text has its row and its column, as in JasperReports. Before, a line with only
+  empty texts was missing. A row with nothing at all in it is still not written.
+- **XLSX**: a line inside a colored frame has a white cell unless its element is
+  `mode="Transparent"`, as in JasperReports, where lines are opaque. Opaque white cells and cells
+  without a background have separate formats, and the last column footers of a table with a table
+  footer are in a frame of their own; neither changes how a sheet looks.
+- **Thai, Lao, Khmer and Myanmar text breaks between words** (#36), found with the ICU project's
+  dictionaries, instead of at guessed syllables (Thai, Lao) or wherever the line ended (Khmer,
+  Myanmar). JasperReports breaks Thai this way when the Java runtime's own locale is Thai
+  and the report sets `net.sf.jasperreports.export.pdf.force.linebreak.policy`; ferroreport does
+  it always, and in the four scripts. Lines of reports in these
+  scripts can change; text in others does not. The dictionaries add about 1.8 MB to the command
+  line, the server and the Python and Java packages; the JavaScript package has ICU's smaller
+  models (0.3 MB), so some of its lines can break elsewhere. For Rust users they are the features
+  `dictionary-breaks` (on by default) and `model-breaks`.
+- **`ferroreport serve` keeps less memory after many reports** (#97), where it is built with the
+  GNU C library (`cargo install` on most Linux distributions; the downloads and the Docker image
+  use another one): freed memory stayed in up to 8 arenas per processor, so a server that needed
+  20 MB went over 700 MB in six minutes of load. It now uses one arena per processor, at least
+  two, and gives large blocks back at once. The library's own settings (`MALLOC_ARENA_MAX`,
+  `MALLOC_MMAP_THRESHOLD_`) are respected.
+- **Tagged PDFs**: a table's cell that is only a text, without borders or a background, is a cell
+  of the table for screen readers, with its link in it. It was a paragraph beside the table, which
+  came out in pieces.
+- `ferroreport_renders_in_flight` no longer counts forever a render that ended in an internal
+  error (#97).
+- `tools/soak.py` keeps the server busy for minutes with every fixture, format and way to ask, and
+  fails when memory, open files, threads or disk grow; it runs once a week in CI (#97).
 
 ## 1.11.0
 

@@ -323,7 +323,10 @@ pub fn query_rows<'a>(report: &Report, params: &HashMap<String, Value>, connecti
     let fields = report.fields.clone();
     let keep_row = report.uses_data_source;
     let mut index = 0;
-    Ok(Box::new(rows.map(move |row| {
+    // JasperReports asks the database for no more than `REPORT_MAX_COUNT` rows: the first ones,
+    // before they are sorted or filtered (`Statement.setMaxRows`, where 0 is no maximum).
+    let max = params.get("REPORT_MAX_COUNT").and_then(Value::as_i64).filter(|n| *n > 0).map_or(usize::MAX, |n| n as usize);
+    Ok(Box::new(rows.take(max).map(move |row| {
         let row = row?;
         index += 1;
         crate::data::record_from_json(&fields, keep_row, index - 1, &row_object(&fields, row))

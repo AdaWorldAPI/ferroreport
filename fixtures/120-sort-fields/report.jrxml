@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Rows put in order before the report is filled (DatasetSortUtil): texts as in a Spanish dictionary,
+     nulls first, Descending, a variable; then the filter, then REPORT_MAX_COUNT. The same in a table, a list, a crosstab and a chart's dataset. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components" name="sort-fields" pageWidth="420" pageHeight="420" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<property name="net.sf.jasperreports.default.locale" value="es_DO"/>
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<subDataset name="byAmount">
+		<field name="shop" class="java.lang.String"/><field name="sku" class="java.lang.String"/><field name="qty" class="java.lang.Integer"/><field name="price" class="java.lang.Double"/>
+		<sortField name="total" order="Descending" type="Variable"/>
+		<variable name="total" class="java.lang.Double"><variableExpression><![CDATA[$F{qty} * $F{price}]]></variableExpression></variable>
+		<variable name="running" class="java.lang.Double" calculation="Sum"><variableExpression><![CDATA[$F{qty} * $F{price}]]></variableExpression></variable>
+	</subDataset>
+	<subDataset name="lastFirst">
+		<field name="shop" class="java.lang.String"/><field name="sku" class="java.lang.String"/><field name="qty" class="java.lang.Integer"/><field name="price" class="java.lang.Double"/>
+		<sortField name="REPORT_COUNT" order="Descending" type="Variable"/>
+		<filterExpression><![CDATA[$F{qty} > 2]]></filterExpression>
+	</subDataset>
+	<subDataset name="byShop">
+		<field name="shop" class="java.lang.String"/><field name="sku" class="java.lang.String"/><field name="qty" class="java.lang.Integer"/><field name="price" class="java.lang.Double"/>
+		<sortField name="shop"/>
+		<sortField name="sku"/>
+		<filterExpression><![CDATA[$F{sku} != null]]></filterExpression>
+		<group name="shop"><groupExpression><![CDATA[$F{shop}]]></groupExpression></group>
+	</subDataset>
+	<parameter name="MIN" class="java.lang.Integer"/>
+	<field name="city" class="java.lang.String"/>
+	<field name="item" class="java.lang.String"/>
+	<field name="amount" class="java.math.BigDecimal"/>
+	<field name="day" class="java.util.Date"/>
+	<field name="active" class="java.lang.Boolean"/>
+	<field name="rows" class="java.util.List"/>
+	<sortField name="city"/>
+	<sortField name="amount" order="Descending"/>
+	<sortField name="day"/>
+	<sortField name="active" order="Descending"/>
+	<variable name="sum" class="java.math.BigDecimal" calculation="Sum"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+	<filterExpression><![CDATA[$F{amount} == null || $F{amount}.intValue() >= $P{MIN}]]></filterExpression>
+	<group name="city">
+		<groupExpression><![CDATA[$F{city}]]></groupExpression>
+		<groupHeader><band height="13"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="200" height="12"/><textFieldExpression><![CDATA[$F{city} == null ? "(no city)" : $F{city}]]></textFieldExpression></textField></band></groupHeader>
+	</group>
+	<detail>
+		<band height="12"><textField isBlankWhenNull="true"><reportElement x="20" y="0" width="110" height="12"/><textFieldExpression><![CDATA[$F{item}]]></textFieldExpression></textField><textField isBlankWhenNull="true"><reportElement x="130" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField><textField isBlankWhenNull="true" pattern="yyyy-MM-dd"><reportElement x="190" y="0" width="60" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{day}]]></textFieldExpression></textField><textField isBlankWhenNull="true"><reportElement x="255" y="0" width="40" height="12"/><textFieldExpression><![CDATA[$F{active}]]></textFieldExpression></textField><textField isBlankWhenNull="true"><reportElement x="300" y="0" width="30" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{REPORT_COUNT}]]></textFieldExpression></textField><textField isBlankWhenNull="true"><reportElement x="330" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{sum}]]></textFieldExpression></textField></band>
+		<band height="90">
+			<printWhenExpression><![CDATA[$F{rows} != null]]></printWhenExpression>
+			<componentElement><reportElement x="0" y="2" width="180" height="20"/>
+				<jr:table><datasetRun subDataset="byAmount"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{rows})]]></dataSourceExpression></datasetRun>
+					<jr:column width="70"><jr:columnHeader height="13" rowSpan="1"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="70" height="12"/><textFieldExpression><![CDATA["by total"]]></textFieldExpression></textField></jr:columnHeader><jr:detailCell height="13"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="70" height="12"/><textFieldExpression><![CDATA[$F{shop} + " " + $F{sku}]]></textFieldExpression></textField></jr:detailCell></jr:column>
+					<jr:column width="50"><jr:columnHeader height="13" rowSpan="1"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["total"]]></textFieldExpression></textField></jr:columnHeader><jr:detailCell height="13"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["" + $V{total}]]></textFieldExpression></textField></jr:detailCell></jr:column>
+					<jr:column width="60"><jr:columnHeader height="13" rowSpan="1"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="60" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["running"]]></textFieldExpression></textField></jr:columnHeader><jr:detailCell height="13"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="60" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{running}]]></textFieldExpression></textField></jr:detailCell></jr:column>
+				</jr:table></componentElement>
+			<componentElement><reportElement x="190" y="2" width="80" height="12"/>
+				<jr:list printOrder="Vertical"><datasetRun subDataset="lastFirst"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{rows})]]></dataSourceExpression></datasetRun>
+					<jr:listContents height="12" width="80"><textField isBlankWhenNull="true"><reportElement x="0" y="0" width="80" height="12"/><textFieldExpression><![CDATA[$V{REPORT_COUNT} + ". " + $F{sku} + " " + $F{qty}]]></textFieldExpression></textField></jr:listContents>
+				</jr:list></componentElement>
+			<crosstab><reportElement x="280" y="2" width="100" height="80"/>
+				<crosstabDataset><dataset><datasetRun subDataset="byShop"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{rows})]]></dataSourceExpression></datasetRun></dataset></crosstabDataset>
+				<rowGroup name="shop" width="30"><bucket class="java.lang.String"><bucketExpression><![CDATA[$F{shop}]]></bucketExpression></bucket><crosstabRowHeader><cellContents><textField><reportElement x="0" y="0" width="30" height="12"/><textFieldExpression><![CDATA[$V{shop}]]></textFieldExpression></textField></cellContents></crosstabRowHeader></rowGroup>
+				<columnGroup name="all" height="12"><bucket class="java.lang.String"><bucketExpression><![CDATA["first"]]></bucketExpression></bucket><crosstabColumnHeader><cellContents><textField><reportElement x="0" y="0" width="30" height="12"/><textFieldExpression><![CDATA[$V{all}]]></textFieldExpression></textField></cellContents></crosstabColumnHeader></columnGroup>
+				<measure name="first" class="java.lang.String" calculation="First"><measureExpression><![CDATA[$F{sku}]]></measureExpression></measure>
+				<crosstabCell width="40" height="12"><cellContents><textField><reportElement x="0" y="0" width="30" height="12"/><textFieldExpression><![CDATA[$V{first}]]></textFieldExpression></textField></cellContents></crosstabCell>
+			</crosstab>
+		</band>
+	</detail>
+	<pageFooter><band height="14"><textField isBlankWhenNull="true"><reportElement x="0" y="2" width="380" height="12"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER} + ", last: " + $F{item}]]></textFieldExpression></textField></band></pageFooter>
+</jasperReport>

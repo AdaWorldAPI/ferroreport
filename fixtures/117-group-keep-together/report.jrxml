@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Groups kept together (keepTogether): what an order has printed when the page ends goes to the next one with it, its texts evaluated later included; one longer than a page goes on over the next. A region starts with at least two orders' rows (minDetailsToStartFromTop), has its header again on each page, and never starts in the last 60 points (minHeightToStartNewPage). -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="group-keep-together" pageWidth="420" pageHeight="360" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" isFloatColumnFooter="true">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Bar" mode="Opaque" backcolor="#DCE6EF"/>
+	<field name="region" class="java.lang.String"/>
+	<field name="order" class="java.lang.Integer"/>
+	<field name="item" class="java.lang.String"/>
+	<field name="qty" class="java.lang.Integer"/>
+	<variable name="pageQty" class="java.lang.Integer" resetType="Page" calculation="Sum"><variableExpression><![CDATA[$F{qty}]]></variableExpression></variable>
+	<variable name="orderQty" class="java.lang.Integer" resetType="Group" resetGroup="order" calculation="Sum"><variableExpression><![CDATA[$F{qty}]]></variableExpression></variable>
+	<variable name="regionQty" class="java.lang.Integer" resetType="Group" resetGroup="region" calculation="Sum"><variableExpression><![CDATA[$F{qty}]]></variableExpression></variable>
+	<group name="region" minHeightToStartNewPage="60" minDetailsToStartFromTop="2" isReprintHeaderOnEachPage="true">
+		<groupExpression><![CDATA[$F{region}]]></groupExpression>
+		<groupHeader><band height="18"><textField><reportElement style="Bar" x="0" y="2" width="380" height="14"/><textElement><font isBold="true"/></textElement><textFieldExpression><![CDATA[$F{region}]]></textFieldExpression></textField><textField evaluationTime="Group" evaluationGroup="region"><reportElement x="280" y="2" width="100" height="14"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{regionQty}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter><band height="16"><textField><reportElement x="0" y="0" width="380" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{region} + ": " + $V{region_COUNT} + " rows, " + $V{regionQty}]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<group name="order" keepTogether="true">
+		<groupExpression><![CDATA[$F{order}]]></groupExpression>
+		<groupHeader>
+			<band height="14"><textField><reportElement x="10" y="1" width="150" height="12"/><textElement><font isBold="true"/></textElement><textFieldExpression><![CDATA["Order " + $F{order}]]></textFieldExpression></textField><textField evaluationTime="Group" evaluationGroup="order"><reportElement x="200" y="1" width="180" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{order_COUNT} + " rows, " + $V{orderQty} + " of "]]></textFieldExpression></textField></band>
+			<band height="11" splitType="Prevent"><printWhenExpression><![CDATA[$F{order} % 3 == 0]]></printWhenExpression><textField><reportElement x="10" y="0" width="370" height="11"/><textFieldExpression><![CDATA["checked, page " + $V{PAGE_NUMBER} + " of "]]></textFieldExpression></textField><textField evaluationTime="Report"><reportElement x="130" y="0" width="60" height="11"/><textFieldExpression><![CDATA[$V{PAGE_NUMBER}]]></textFieldExpression></textField></band>
+		</groupHeader>
+		<groupFooter><band height="15"><line><reportElement x="10" y="1" width="370" height="1"/></line><textField><reportElement x="200" y="2" width="180" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{orderQty}]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<pageHeader><band height="14"><textField><reportElement x="0" y="0" width="380" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField></band></pageHeader>
+	<columnHeader><band height="13"><textField><reportElement x="20" y="0" width="200" height="12"/><textFieldExpression><![CDATA["Item"]]></textFieldExpression></textField><textField><reportElement x="330" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page qty"]]></textFieldExpression></textField></band></columnHeader>
+	<detail><band height="12"><textField isStretchWithOverflow="true"><reportElement x="20" y="0" width="200" height="12"/><textFieldExpression><![CDATA[$F{item}]]></textFieldExpression></textField><textField><reportElement x="230" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{qty}]]></textFieldExpression></textField><textField><reportElement x="330" y="0" width="50" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{pageQty}]]></textFieldExpression></textField></band></detail>
+	<columnFooter><band height="13"><textField><reportElement x="0" y="1" width="380" height="12"/><textFieldExpression><![CDATA[$V{COLUMN_COUNT} + " rows above"]]></textFieldExpression></textField></band></columnFooter>
+	<pageFooter><band height="14"><textField><reportElement x="0" y="1" width="380" height="12"/><textFieldExpression><![CDATA["Last: order " + $F{order} + ", " + $V{PAGE_COUNT} + " rows, " + $V{pageQty}]]></textFieldExpression></textField></band></pageFooter>
+</jasperReport>

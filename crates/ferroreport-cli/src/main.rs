@@ -28,7 +28,8 @@ USAGE:
 RENDER OPTIONS:
     -d, --data <file.json>      Rows: a JSON array of objects, or one JSON object per line
                                 (omit for reports without data; - reads stdin). Rows are read
-                                as they are needed, so the file can be larger than memory
+                                as they are needed, so the file can be larger than memory;
+                                an empty file or input is no rows
     -p, --params <file.json>    JSON object with parameter values
     -o, --output <file>         Output file (default: <template>.pdf; - writes stdout). The
                                 extension picks the format: .pdf, .xlsx, .docx, .pptx, .ods,
@@ -1328,10 +1329,13 @@ fn render(args: &[String]) -> CliResult {
     };
     let mut rows = || -> ferroreport::Result<ferroreport::RowIter> {
         Ok(match data.as_deref() {
-            Some("-") => Box::new(ferroreport::JsonRows::new(&report, std::io::stdin().lock()).max_row_bytes(max_row)),
+            // Rows written one per line, when there are none, are an empty input.
+            Some("-") => {
+                Box::new(ferroreport::JsonRows::new(&report, std::io::stdin().lock()).max_row_bytes(max_row).allow_empty())
+            }
             Some(path) => {
                 let file = std::fs::File::open(path).map_err(|e| ferroreport::Error::Io(format!("{path}: {e}")))?;
-                Box::new(ferroreport::JsonRows::new(&report, file).max_row_bytes(max_row))
+                Box::new(ferroreport::JsonRows::new(&report, file).max_row_bytes(max_row).allow_empty())
             }
             None => Box::new(std::iter::empty()),
         })

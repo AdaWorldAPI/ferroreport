@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="columns" pageWidth="380" pageHeight="800" columnWidth="185" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0" columnCount="2" columnSpacing="10">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Bar" mode="Opaque" backcolor="#DCE6EF"/>
+	<field name="region" class="java.lang.String"/>
+	<field name="order" class="java.lang.Integer"/>
+	<field name="item" class="java.lang.String"/>
+	<field name="qty" class="java.lang.Integer"/>
+	<group name="order" keepTogether="true" isReprintHeaderOnEachColumn="true">
+		<groupExpression><![CDATA[$F{order}]]></groupExpression>
+		<groupHeader><band height="13"><textField><reportElement style="Bar" x="5" y="0" width="170" height="12"/><textFieldExpression><![CDATA["Order " + $F{order}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter><band height="13"><textField><reportElement x="5" y="0" width="170" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{order_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<detail><band height="12"><textField isStretchWithOverflow="true"><reportElement x="10" y="0" width="130" height="12"/><textFieldExpression><![CDATA[$F{item}]]></textFieldExpression></textField><textField><reportElement x="145" y="0" width="35" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{qty}]]></textFieldExpression></textField></band></detail>
+	<columnFooter><band height="13"><textField><reportElement x="0" y="0" width="185" height="12"/><textFieldExpression><![CDATA["Column " + $V{COLUMN_NUMBER} + ", " + $V{COLUMN_COUNT} + " rows"]]></textFieldExpression></textField></band></columnFooter>
+</jasperReport>
