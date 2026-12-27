@@ -61,7 +61,6 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   instead of failing the report.
 - With `--db`, a decimal parameter that is a whole number of more than 15 digits reaches SQLite and
   SQL Server with all of them.
-- A PDF417 barcode with `minColumns="0"` is an error that says so instead of a panic.
 - Java library: a `BigInteger` larger than a long is sent with all its digits.
 - **Word that flows** (`--docx-flow` and its other names) now looks like the report. Only this
   mode changes: Word documents laid out by pages, the default, are the same.
