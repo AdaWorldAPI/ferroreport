@@ -471,7 +471,7 @@ the JRXML, a person can write it without a designer, and its reports are accessi
 To make a template without writing it, use the **[designer](https://cristianencarnacion.github.io/ferroreport/designer/)**: it runs in the
 browser (nothing is uploaded), in English or Spanish: it lists the fields of a sample of your
 data, lets you drag them onto the page and style them, writes text with fields as
-`Invoice {number}` instead of code, shows the PDF in its preview, downloads it as PDF, Excel or
+`Invoice {number}` instead of code, groups the rows, adds barcodes and QR codes, shows the PDF in its preview, downloads it as PDF, Excel or
 Word, and saves `.ferro` and `.jrxml`.
 
 ```text
@@ -962,7 +962,7 @@ depends on what you make.
 | Data reports: groups, running totals, "page X of Y", crosstabs, charts, a million rows | **ferroreport** or JasperReports | Bands, groups, variables and late values are what the format is made of; rows stream in and pages stream out (a million rows in 19 MB). In Typst you would program that yourself, and the document is laid out in memory |
 | One template to PDF, Excel, Word, PowerPoint, OpenDocument, CSV and HTML | **ferroreport**, JasperReports, Carbone | Typst writes PDF, PNG and SVG (HTML is experimental), not spreadsheets or Word |
 | Templates that business users design in Word or LibreOffice | **Carbone** | Templates come from Jaspersoft Studio, are written as text, or are made in its [designer](https://cristianencarnacion.github.io/ferroreport/designer/), a first version that runs in the browser |
-| A visual designer, viewers, a report server, dashboards | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio and Server | A first, simple [designer](https://cristianencarnacion.github.io/ferroreport/designer/) (fields, text, shapes, images, styles; not yet charts, tables or groups); none of the rest yet |
+| A visual designer, viewers, a report server, dashboards | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio and Server | A first, simple [designer](https://cristianencarnacion.github.io/ferroreport/designer/) (fields, text, shapes, images, styles, groups, barcodes; not yet charts or tables); none of the rest yet |
 | Pages you already have in HTML and CSS | **Chromium** (Gotenberg, Puppeteer), WeasyPrint | A browser per render is heavy, and it knows nothing of page totals or bands |
 | PDFs for archives and regulators, in open source | **ferroreport**, Typst | PDF/UA-1 and PDF/A-2/3 checked with veraPDF on every push, attachments (PDF/A-3 e-invoices), AES-256 encryption; Typst writes PDF/A and PDF/UA-1 too. JasperReports 7 moved its latest PDF tagging out of the free edition |
 | Templates uploaded by your own customers | **ferroreport**, Typst | Expressions come from a fixed list and nothing is deserialized; JasperReports compiles templates to Java |
@@ -1011,9 +1011,10 @@ the function library, Groovy expressions, every chart type, the barcodes, and a 
 of its own. What comes next, in 1.x releases:
 
 - **A visual designer** in the browser, for `.ferro` and JRXML: the [first version](https://cristianencarnacion.github.io/ferroreport/designer/)
-  is available now. You drag the fields of your data onto the bands, add text, lines, shapes and
-  images, style them, see the PDF as you go, and save `.ferro` or `.jrxml`. Next: groups, charts,
-  tables, barcodes and subreports, several parts selected at once, and alignment guides.
+  is available now. You drag the fields of your data onto the bands, add text, lines, shapes,
+  images, barcodes and QR codes, style them, group the rows, select several parts and line them
+  up, see the PDF as you go, and save `.ferro` or `.jrxml`. Next: totals per group, charts,
+  tables and subreports, and alignment guides.
   Meanwhile Jaspersoft Studio works with ferroreport's templates, and for `.ferro` the VS Code
   extension highlights it and `render --watch` renders it again on every save.
 - **Text of every script, the rest of it:** Arabic and Hebrew run right to left and Devanagari,

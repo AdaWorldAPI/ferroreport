@@ -7,14 +7,17 @@ import {
   indexTree, datasetOfContainer, setMainText, newElement, readBorders, writeBorders, readPen, writePen,
   effectiveStyle, detectFields, sampleRows, declaredFields, ensureField, safeName, PAGE_SIZES, pageInfo, setPage,
   blankReport, sampleFor, CLASS_TYPES, TYPE_CLASSES, BAND_LABELS, expressionToText, textToExpression, staticToText,
-  expressionSegments, javaString, parseText,
+  expressionSegments, javaString, parseText, groupExpression, groupParts, groupName, addGroup, setGroupExpression, renameGroup,
+  moveGroup, removeGroup, boundsOf, alignPlaces, distributePlaces, BARCODES, barcodeOf, newBarcode, setBarcodeKind, mainExpression,
 } from "./model.js";
 import { t, lang, setLang, applyStatic } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const PT = 4 / 3; // CSS pixels in a point: at 100% the page is its real size
 // Room for the names of the bands, left of the page (less on smaller screens).
-const gutter = () => (window.innerWidth <= 1440 ? 124 : 156);
+const gutter = () => (isSmall() ? 74 : window.innerWidth <= 1440 ? 124 : 156);
+// On a phone the page is on top and one of the side panels below it (the same width as in designer.css).
+const isSmall = () => window.innerWidth <= 820;
 const EMPTY_BAND = 24; // how tall (in screen pixels) an empty band is drawn: a slim strip to drop on
 const STORE = "ferroreport.designer.v1";
 const WELCOMED = "ferroreport.designer.welcomed";
@@ -62,6 +65,23 @@ const ALIGN = {
   Bottom: '<path d="M2.5 13.5h11"/><rect x="5" y="6.5" width="6" height="5" rx="1"/>',
 };
 Object.assign(ICONS, ALIGN);
+// Several parts: an edge (or an axis) and two parts against it.
+Object.assign(ICONS, {
+  partsLeft: '<path d="M2.5 2v12"/><rect x="4.5" y="3.5" width="9" height="3.5" rx=".8"/><rect x="4.5" y="9" width="5.5" height="3.5" rx=".8"/>',
+  partsCenter: '<path d="M8 1.5v2M8 7v2M8 12.5v2"/><rect x="2.5" y="3.5" width="11" height="3.5" rx=".8"/><rect x="5" y="9" width="6" height="3.5" rx=".8"/>',
+  partsRight: '<path d="M13.5 2v12"/><rect x="2.5" y="3.5" width="9" height="3.5" rx=".8"/><rect x="6" y="9" width="5.5" height="3.5" rx=".8"/>',
+  partsTop: '<path d="M2 2.5h12"/><rect x="3.5" y="4.5" width="3.5" height="9" rx=".8"/><rect x="9" y="4.5" width="3.5" height="5.5" rx=".8"/>',
+  partsMiddle: '<path d="M1.5 8h2M7 8h2M12.5 8h2"/><rect x="3.5" y="2.5" width="3.5" height="11" rx=".8"/><rect x="9" y="5" width="3.5" height="6" rx=".8"/>',
+  partsBottom: '<path d="M2 13.5h12"/><rect x="3.5" y="2.5" width="3.5" height="9" rx=".8"/><rect x="9" y="6" width="3.5" height="5.5" rx=".8"/>',
+  spaceAcross: '<path d="M2 2.5v11M14 2.5v11"/><rect x="6" y="4.5" width="4" height="7" rx=".8"/>',
+  spaceDown: '<path d="M2.5 2h11M2.5 14h11"/><rect x="4.5" y="6" width="7" height="4" rx=".8"/>',
+  sameWidth: '<path d="M2.5 8h11M5 5.5 2.5 8 5 10.5M11 5.5 13.5 8 11 10.5"/>',
+  sameHeight: '<path d="M8 2.5v11M5.5 5 8 2.5 10.5 5M5.5 11 8 13.5 10.5 11"/>',
+  up: '<path d="M4 10l4-4 4 4"/>',
+  down: '<path d="M4 6l4 4 4-4"/>',
+  several: '<rect x="2.5" y="2.5" width="6" height="4.5" rx=".8"/><rect x="2.5" y="9.5" width="6" height="4" rx=".8"/><path d="M12 8.5v5M9.5 11h5"/>',
+  group: '<path d="M2.5 3.5h11M5 7h8.5M5 10h8.5M2.5 13.5h11"/>',
+});
 const icon = (name) => {
   const s = h("span", { class: "ico-svg", "aria-hidden": "true" });
   s.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -80,7 +100,11 @@ const S = {
   params: {},
   resources: {}, // files opened with the template: images, subreports (not kept across visits)
   dataFields: [],
-  sel: null, // { type: "el", id } or { type: "band", key }
+  // What is selected: { type: "band", key }, or { type: "el", ids, id } for parts of one container:
+  // `ids` in the order they were selected, `id` the last one, which has the keyboard focus.
+  sel: null,
+  adding: false, // a click, or Space, on a part adds it to the selection or takes it out
+  clip: null, // parts copied with Ctrl+C: { parts, container, dataset, pasted }
   zoom: 1,
   grid: 5,
   snap: true,
@@ -97,6 +121,7 @@ let bandList = [];
 let dragPayload = null;
 let previewUrl = null;
 let previewShown = null;
+let barcodeCache = new Map();
 let dataError = null;
 
 const snapshot = () => JSON.stringify({ root: S.root, dataText: S.dataText });
@@ -129,7 +154,7 @@ function undo() {
   S.redo.push(snapshot());
   restore(S.undo.pop());
   S.coalesce = null;
-  if (S.sel && S.sel.type === "el" && !indexTree(S.root).has(S.sel.id)) S.sel = null;
+  keepSelection();
   refresh();
   announce(t("msg.undone"));
 }
@@ -138,9 +163,22 @@ function redo() {
   S.undo.push(snapshot());
   restore(S.redo.pop());
   S.coalesce = null;
-  if (S.sel && S.sel.type === "el" && !indexTree(S.root).has(S.sel.id)) S.sel = null;
+  keepSelection();
   refresh();
   announce(t("msg.redone"));
+}
+
+/** After undo or redo: what is still there, and still together, stays selected. */
+function keepSelection() {
+  if (S.sel && S.sel.type === "band") {
+    if (!bands(S.root).some((b) => b.key === S.sel.key)) S.sel = null;
+  } else if (S.sel) {
+    const map = indexTree(S.root);
+    const there = S.sel.ids.filter((id) => map.has(id));
+    const first = there.includes(S.sel.id) ? S.sel.id : there[0];
+    S.sel = there.length ? parts(there.filter((id) => map.get(id).parent === map.get(first).parent), first) : null;
+  }
+  if (!S.sel) S.adding = false;
 }
 
 function refresh({ props = true } = {}) {
@@ -154,6 +192,9 @@ function refresh({ props = true } = {}) {
 }
 
 let toastTimer;
+/** Says something to screen readers only. */
+const say = (text) => { $("announce").textContent = text; };
+/** Says something on the screen and to screen readers. */
 function announce(text, kind = "") {
   $("announce").textContent = text;
   let el = document.querySelector(".toast");
@@ -184,6 +225,8 @@ function bandName(b) {
 function partName(el) {
   const k = el.attrs.kind;
   if (k === "component") {
+    const bc = barcodeOf(el);
+    if (bc) return bc.kind === "QRCode" ? t("kind.qr") : t("kind.barcode");
     const comp = child(el, "component");
     const ck = comp && comp.attrs.kind;
     if (ck === "list") return t("kind.list");
@@ -208,8 +251,8 @@ function refLabel({ kind, name }) {
 function spokenText(el) {
   const k = el.attrs.kind;
   if (k === "staticText") return (child(el, "text") || {}).text || "";
-  if (k !== "textField") return "";
-  const expr = (child(el, "expression") || {}).text || "";
+  if (k !== "textField" && !barcodeOf(el)) return "";
+  const expr = mainExpression(el);
   if (expr.trim() === TODAY) return t("pill.today");
   const shown = expressionSegments(expr);
   if (shown.segs) return shown.segs.map((s) => (s.ref ? `[${refLabel(s.ref)}]` : s.lit)).join("");
@@ -245,6 +288,18 @@ function fit(el, container) {
   g.y = Math.max(0, g.y);
   setGeo(el, g);
   grow(container, g.y + g.h);
+}
+/** The same for several parts, which keep their places around each other. */
+function fitAll(els, container) {
+  const b = boundsOf(els.map(geo));
+  const cw = containerWidth(container);
+  const dx = b.x < 0 ? -b.x : b.right > cw ? Math.max(cw - b.right, -b.x) : 0;
+  const dy = Math.max(0, -b.y);
+  for (const el of els) {
+    const g = geo(el);
+    setGeo(el, { x: g.x + dx, y: g.y + dy });
+    fit(el, container);
+  }
 }
 function grow(container, bottom) {
   let c = container;
@@ -295,6 +350,7 @@ function renderCanvas() {
   const sc = scale();
   const sheet = $("sheet");
   const hadFocus = sheet.contains(document.activeElement);
+  const focusedPart = hadFocus ? document.activeElement.dataset.id : null;
   sheet.textContent = "";
 
   let y = page.margins.top;
@@ -354,8 +410,9 @@ function renderCanvas() {
     // each starts below the one before.
     const top = Math.max(row.y * sc, labelBottom);
     // A long name takes two lines: give it room for them.
-    const lines = nm.name.length * 6.9 > GUTTER - 28 ? 2 : 1;
-    const room = Math.max(row.shown * sc - (top - row.y * sc), lines === 2 ? 34 : 18);
+    const small = isSmall();
+    const lines = small ? Math.ceil((nm.name.length * 6) / (GUTTER - 24)) : nm.name.length * 6.9 > GUTTER - 28 ? 2 : 1;
+    const room = Math.max(row.shown * sc - (top - row.y * sc), lines === 1 ? 18 : small ? lines * 12 + 6 : 34);
     labelBottom = top + room;
     sheet.append(h("button", {
       type: "button", class: `band-label${selected ? " selected" : ""}`, title,
@@ -363,14 +420,16 @@ function renderCanvas() {
       dataset: { selectBand: b.key },
       "aria-label": `${nm.name}. ${nm.where ? `${nm.where}. ` : ""}${t("canvas.bandHeight", { h: row.h })}`,
       "aria-pressed": selected ? "true" : "false",
-    }, h("b", {}, nm.name), nm.where && room >= 44 ? h("small", {}, nm.where) : null));
+    }, h("b", {}, nm.name), nm.where && room >= 44 && !small ? h("small", {}, nm.where) : null));
     sheet.append(bandEl);
   }
 
   sheet.style.height = `${Math.max(pageH * sc, labelBottom)}px`;
 
   if (hadFocus) {
-    const target = S.sel && S.sel.type === "el" ? sheet.querySelector(`[data-id="${S.sel.id}"]`)
+    // With several parts selected, the focus can be on one that is not among them.
+    const here = (S.adding || severalSelected()) && focusedPart && sheet.querySelector(`[data-id="${focusedPart}"]`);
+    const target = here || (S.sel && S.sel.type === "el") ? here || sheet.querySelector(`[data-id="${S.sel.id}"]`)
       : S.sel && S.sel.type === "band" ? sheet.querySelector(`[data-select-band="${CSS.escape(S.sel.key)}"]`) : null;
     if (target) target.focus({ preventScroll: true });
   }
@@ -390,10 +449,11 @@ function pill(ref) {
 function renderElement(el) {
   const g = geo(el);
   const kind = el.attrs.kind;
-  const selected = S.sel && S.sel.type === "el" && S.sel.id === el._id;
+  const selected = isSelected(el._id);
+  const several = severalSelected();
   const said = spokenText(el);
   const div = h("div", {
-    class: `el${selected ? " selected" : ""}`, tabindex: "0", role: "button",
+    class: `el${selected ? " selected" : ""}${selected && several ? (S.sel.ids[0] === el._id ? " several first" : " several") : ""}`, tabindex: "0", role: "button",
     "aria-label": `${partName(el)}${said ? `: ${said}` : ""}. ${t("canvas.at", { x: g.x, y: g.y, w: g.w, h: g.h })}`,
     "aria-pressed": selected ? "true" : "false",
     dataset: { id: String(el._id) },
@@ -469,6 +529,8 @@ function renderElement(el) {
     const m = /^"(data:image\/[^"]+)"$/.exec(expr);
     if (m) div.append(h("img", { src: m[1], alt: "" }));
     else div.append(expr ? expr.replace(/^"|"$/g, "") : t("canvas.imageEmpty"));
+  } else if (barcodeOf(el)) {
+    renderBarcode(el, div);
   } else {
     const inner = innerContainer(el);
     if (inner) {
@@ -489,7 +551,7 @@ function renderElement(el) {
     }
     if (opaque && !inner) div.style.background = st.backcolor;
   }
-  if (selected) {
+  if (selected && !several) {
     const hs = 7 / scale(); // handles stay the same size on screen
     for (const [k, l, tp] of [["nw", 0, 0], ["n", .5, 0], ["ne", 1, 0], ["e", 1, .5], ["se", 1, 1], ["s", .5, 1], ["sw", 0, 1], ["w", 0, .5]]) {
       if (kind === "line" && g.h <= 1 && !["e", "w"].includes(k)) continue;
@@ -500,11 +562,128 @@ function renderElement(el) {
   return div;
 }
 
+/** A barcode as it prints with the first row of the data, or a sketch of it when that cannot be drawn. */
+function renderBarcode(el, div) {
+  const { kind, linear } = barcodeOf(el);
+  div.classList.add("barcode");
+  const src = barcodeDrawing(el);
+  if (src) {
+    div.append(h("img", { src, alt: "", draggable: "false" }));
+    return;
+  }
+  div.classList.add("sketch", linear || (BARCODES[kind] || {}).family === "postal" ? "bars" : "matrix");
+  div.append(h("span", { class: "sketch-text" }, spokenText(el) || t(`barcode.${kind}`, {}, kind)));
+}
+
+/**
+ * The picture the engine makes of a barcode alone, with the first row of the data that has its
+ * values, as the address of an image; or null when there is nothing to draw it from.
+ */
+function barcodeDrawing(el) {
+  if (!engine) return null;
+  const { comp } = barcodeOf(el);
+  const g = geo(el);
+  if (g.w < 1 || g.h < 1) return null;
+  const container = index.get(el._id)?.parent;
+  const ds = container && datasetOfContainer(S.root, container, index);
+  const names = [...mainExpression(el).matchAll(/\$F\{([^{}\n]+)\}/g)].map((m) => m[1]);
+  let rows = S.rows;
+  if (ds) {
+    const list = listFieldOf(findContents(container));
+    rows = S.rows.flatMap((r) => (Array.isArray(r[list]) ? r[list] : [])).filter((r) => r && typeof r === "object");
+  }
+  const row = names.length ? rows.find((r) => names.every((n) => r[n] !== null && r[n] !== undefined)) : {};
+  if (!row) return null;
+  const data = Object.fromEntries(names.map((n) => [n, row[n]]));
+  const alone = make("element", { kind: "component", x: "0", y: "0", width: String(g.w), height: String(g.h) }, [
+    { ...comp, attrs: { ...comp.attrs } },
+  ]);
+  for (const k of ["style", "forecolor", "backcolor", "mode"]) if (el.attrs[k]) alone.attrs[k] = el.attrs[k];
+  delete alone.children[0].attrs.evaluationTime;
+  delete alone.children[0].attrs.evaluationGroup;
+  const page = make("jasperReport", {
+    name: "barcode", pageWidth: String(g.w), pageHeight: String(g.h), columnWidth: String(g.w), leftMargin: "0", rightMargin: "0", topMargin: "0", bottomMargin: "0",
+  }, [...kids(S.root, "style"), ...kids(S.root, "parameter"), ...kids(ds || S.root, "field").filter((f) => names.includes(f.attrs.name)),
+    make("detail", {}, [make("band", { height: String(g.h) }, [alone])])]);
+  const usesParams = /\$P\{/.test(mainExpression(el));
+  const key = JSON.stringify([toWire(page), data, usesParams ? S.paramsText : ""]);
+  if (!barcodeCache.has(key)) {
+    let src = null;
+    try {
+      const html = new TextDecoder().decode(engine.render(engine.fromTree(toWire(page), "jrxml"), [data], S.params, { format: "html", locale: S.locale, resources: S.resources }));
+      const svg = new DOMParser().parseFromString(html, "text/html").querySelector("svg");
+      if (svg && svg.childElementCount) {
+        svg.setAttribute("width", String(g.w));
+        svg.setAttribute("height", String(g.h));
+        src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
+      }
+    } catch { /* the preview says what is wrong */ }
+    if (barcodeCache.size > 200) barcodeCache = new Map();
+    barcodeCache.set(key, src);
+  }
+  return barcodeCache.get(key);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is selected: a band, or one or more parts of one container.
+
+const parts = (ids, id = ids[ids.length - 1]) => ({ type: "el", ids, id });
+const selectedIds = () => (S.sel && S.sel.type === "el" ? S.sel.ids : []);
+const isSelected = (id) => selectedIds().includes(id);
+const severalSelected = () => selectedIds().length > 1;
+/** The selected parts, in the order they were selected, and what holds them. */
+const selectedParts = () => selectedIds().map((id) => index.get(id).node);
+const holderOf = (id) => index.get(id).parent;
+
+/** Adds a part to the selection, or takes it out. Gives false when it cannot be added. */
+function toggleSelected(id) {
+  const ids = selectedIds();
+  if (ids.includes(id)) {
+    if (ids.length === 1) {
+      if (S.adding) return say(t("msg.selected", { n: 1 }));
+      select(null);
+      $("canvas-stage").focus({ preventScroll: true });
+      return;
+    }
+    select(parts(ids.filter((x) => x !== id)));
+  } else {
+    if (ids.length && holderOf(id) !== holderOf(ids[0])) {
+      announce(t("msg.sameArea"), "bad");
+      return false;
+    }
+    select(parts([...ids, id]));
+  }
+  say(t("msg.selected", { n: selectedIds().length }));
+}
+
+/** While adding, each part clicked, or focused and given Space, joins or leaves the selection. */
+function setAdding(on) {
+  S.adding = on;
+  $("canvas-stage").classList.toggle("adding", on);
+  renderProps();
+  announce(t(on ? "msg.adding" : "msg.addingDone", { n: selectedIds().length }));
+}
+
+/** Selects every part of the selected area: the band, or what holds the selected part. */
+function selectAll() {
+  const b = S.sel && S.sel.type === "band" ? bandList.find((x) => x.key === S.sel.key) : bandList.find((x) => x.kind === "detail");
+  const holder = selectedIds().length ? holderOf(S.sel.id) : b && b.node;
+  const ids = holder ? elementsOf(holder).map((el) => el._id) : [];
+  if (!ids.length) return announce(t("msg.nothingToSelect"));
+  select(parts(ids, ids.includes(S.sel?.id) ? S.sel.id : ids[0]), { focus: true });
+  announce(t("msg.selected", { n: ids.length }));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Selecting, moving and resizing with the mouse
 
 function select(sel, { focus = false } = {}) {
   S.sel = sel;
+  if (!sel || sel.type !== "el") {
+    S.adding = false;
+    $("canvas-stage").classList.remove("adding");
+  }
+  if (sel && isSmall()) showSide("props");
   S.whenCustom = null;
   S.coalesce = null;
   renderCanvas();
@@ -515,12 +694,13 @@ function select(sel, { focus = false } = {}) {
   }
 }
 
-/** The band, frame or list contents under a point of the screen (not `skip` or what is inside it). */
-function containerAt(clientX, clientY, skip) {
+/** The band, frame or list contents under a point of the screen (not those of `skip` or what is inside them). */
+function containerAt(clientX, clientY, skip = []) {
+  const skipped = (n) => skip.some((s) => s.contains(n));
   for (const node of document.elementsFromPoint(clientX, clientY)) {
-    if (skip && (node === skip || skip.contains(node))) continue;
+    if (skipped(node)) continue;
     const c = node.closest("[data-cid], [data-band-key]");
-    if (!c || (skip && (c === skip || skip.contains(c)))) continue;
+    if (!c || skipped(c)) continue;
     if (!$("sheet").contains(c)) continue;
     return c;
   }
@@ -547,52 +727,118 @@ function startPointer(e) {
     return;
   }
   if (bandResize) return startBandResize(e, bandResize.dataset.resizeBand);
+  // Shift, Ctrl or Cmd (or the panel's "Select several" button) adds to what is selected.
+  const more = e.shiftKey || e.ctrlKey || e.metaKey;
   if (elDiv) {
     e.preventDefault();
     const id = Number(elDiv.dataset.id);
-    if (!(S.sel && S.sel.type === "el" && S.sel.id === id)) select({ type: "el", id });
+    const was = isSelected(id);
+    let click = null; // what a press that does not become a drag does
+    if (more || S.adding) {
+      if (was) click = () => toggleSelected(id);
+      else if (toggleSelected(id) === false) return;
+    } else if (!was) select(parts([id]));
+    else if (severalSelected()) click = () => select(parts([id]), { focus: true });
     const div = $("sheet").querySelector(`[data-id="${id}"]`);
     div.focus({ preventScroll: true });
     if (handle) return startResize(e, id, handle.dataset.h);
-    return startMove(e, id);
+    return startMove(e, id, click);
   }
+  const stage = $("canvas-stage");
+  const corner = stage.getBoundingClientRect();
+  if (e.clientX - corner.left >= stage.clientWidth || e.clientY - corner.top >= stage.clientHeight) return; // its scrollbars
   const bandDiv = e.target.closest("[data-band-key]");
-  if (bandDiv) {
-    select({ type: "band", key: bandDiv.dataset.bandKey });
-    $("canvas-stage").focus({ preventScroll: true });
-    return;
+  if (!more) {
+    if (bandDiv) {
+      select({ type: "band", key: bandDiv.dataset.bandKey });
+      stage.focus({ preventScroll: true });
+    } else if (S.sel) select(null);
   }
-  if (e.target.closest("#canvas-stage")) select(null);
+  startRubber(e, more ? selectedIds() : [], bandDiv && bandDiv.dataset.bandKey);
 }
 
-function track(onMove, onUp) {
-  const move = (e) => onMove(e);
-  const up = (e) => {
-    window.removeEventListener("pointermove", move);
+/** Follows the pointer until it is let go. `onCancel` is for when the browser takes it, to scroll a touch screen. */
+function track(onMove, onUp, onCancel = renderCanvas) {
+  const end = (then) => (e) => {
+    window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", up);
+    window.removeEventListener("pointercancel", cancel);
     document.body.style.cursor = "";
-    onUp(e);
+    then(e);
   };
-  window.addEventListener("pointermove", move);
+  const up = end(onUp), cancel = end(() => onCancel());
+  window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", up);
+  window.addEventListener("pointercancel", cancel);
 }
 
-function startMove(e, id) {
-  const { node: el } = index.get(id);
-  const start = geo(el);
+/**
+ * Dragging on empty paper draws a rectangle that selects the parts it touches: those of the band
+ * it started in (or of the band of the parts in `base`, which it adds to), or from outside the
+ * bands, of the one where it touches the most.
+ */
+function startRubber(e, base, bandKey) {
+  if (e.pointerType === "touch") return; // it scrolls the page
+  const sheet = $("sheet");
+  const at = (ev) => {
+    const r = sheet.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  };
+  const from = at(e);
+  const box = h("div", { class: "rubber" });
+  const holder = base.length ? bandList.find((b) => b.node === holderOf(base[0])) : bandList.find((b) => b.key === bandKey);
+  if (base.length && !holder) return;
+  let drawn = false, hits = [];
+  track((ev) => {
+    const to = at(ev);
+    if (!drawn && Math.abs(to.x - from.x) + Math.abs(to.y - from.y) < 5) return;
+    if (!drawn) sheet.append(box);
+    drawn = true;
+    const left = Math.min(from.x, to.x), top = Math.min(from.y, to.y);
+    Object.assign(box.style, { left: `${left}px`, top: `${top}px`, width: `${Math.abs(to.x - from.x)}px`, height: `${Math.abs(to.y - from.y)}px` });
+    const area = box.getBoundingClientRect();
+    const touched = [...sheet.querySelectorAll(".band > .el")].filter((div) => {
+      const r = div.getBoundingClientRect();
+      div.classList.remove("touched");
+      return r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
+    });
+    const byBand = new Map();
+    for (const div of touched) byBand.set(div.parentElement, [...(byBand.get(div.parentElement) || []), div]);
+    const inHolder = holder && [...byBand].find(([band]) => band.dataset.bandKey === holder.key);
+    hits = holder ? (inHolder ? inHolder[1] : []) : [...byBand.values()].reduce((m, d) => (d.length > m.length ? d : m), []);
+    hits.forEach((div) => div.classList.add("touched"));
+  }, () => {
+    box.remove();
+    if (!drawn || !hits.length) return;
+    const ids = [...new Set([...base, ...hits.map((div) => Number(div.dataset.id))])];
+    select(parts(ids, ids[0]), { focus: true });
+    say(t("msg.selected", { n: ids.length }));
+  });
+}
+
+/** Moves the selected parts; `id` is the one under the pointer. */
+function startMove(e, id, click) {
+  if (!isSelected(id)) return click?.();
+  const moving = selectedIds().map((x) => {
+    const el = index.get(x).node;
+    return { el, start: geo(el), div: $("sheet").querySelector(`[data-id="${x}"]`) };
+  });
+  const { el, start, div } = moving.find((m) => m.el._id === id);
+  const divs = moving.map((m) => m.div);
   const sx = e.clientX, sy = e.clientY;
   let moved = false;
-  const div = $("sheet").querySelector(`[data-id="${id}"]`);
   let target = null;
   track((ev) => {
     const dx = (ev.clientX - sx) / scale(), dy = (ev.clientY - sy) / scale();
     if (!moved && Math.abs(dx) + Math.abs(dy) < 2) return;
     moved = true;
-    div.style.left = `${snapV(start.x + dx)}px`;
-    div.style.top = `${snapV(start.y + dy)}px`;
-    const over = containerAt(ev.clientX, ev.clientY, div);
+    // The part under the pointer goes by the grid; the others keep their places around it.
+    const by = { x: snapV(start.x + dx) - start.x, y: snapV(start.y + dy) - start.y };
+    for (const m of moving) {
+      m.div.style.left = `${m.start.x + by.x}px`;
+      m.div.style.top = `${m.start.y + by.y}px`;
+    }
+    const over = containerAt(ev.clientX, ev.clientY, divs);
     if (over !== target) {
       if (target) target.classList.remove("drop");
       target = over;
@@ -601,28 +847,36 @@ function startMove(e, id) {
     }
   }, () => {
     if (target) target.classList.remove("drop");
-    if (!moved) return;
+    if (!moved) return click?.();
     change(() => {
       const parent = index.get(id).parent;
       let into = parent;
       if (target) into = containerNode(target) || parent;
-      if (into !== parent && into.tag === "contents" && el.attrs.kind === "component") into = parent; // no lists in lists yet
+      if (into !== parent && into.tag === "contents" && moving.some((m) => holdsRows(m.el))) into = parent; // no lists in lists yet
+      const to = { x: parseFloat(div.style.left), y: parseFloat(div.style.top) };
       if (into !== parent) {
-        // Keep the part where it was dropped, measured from its new container.
+        // Keep the parts where they were dropped, measured from their new container.
         const r = div.getBoundingClientRect();
         const tr = (target.querySelector(":scope > .contents") || target).getBoundingClientRect();
-        parent.children.splice(parent.children.indexOf(el), 1);
-        into.children.push(el);
+        const flat = el.attrs.kind === "line" && start.h <= 1;
+        to.x = snapV((r.left - tr.left) / scale());
+        to.y = snapV((r.top + (flat ? 2 : 0) - tr.top) / scale());
+        const going = parent.children.filter((c) => moving.some((m) => m.el === c));
+        parent.children = parent.children.filter((c) => !going.includes(c));
+        into.children.push(...going);
         index = indexTree(S.root);
-        setGeo(el, { x: snapV((r.left - tr.left) / scale()), y: snapV((r.top - tr.top) / scale()) });
-        if (el.attrs.kind === "line" && geo(el).h <= 1) setGeo(el, { y: snapV((r.top + 2 - tr.top) / scale()) });
-      } else {
-        setGeo(el, { x: parseFloat(div.style.left), y: parseFloat(div.style.top) });
       }
-      fit(el, into);
+      for (const m of moving) setGeo(m.el, { x: to.x + m.start.x - start.x, y: to.y + m.start.y - start.y });
+      fitAll(moving.map((m) => m.el), into);
     });
+  }, () => {
+    if (target) target.classList.remove("drop");
+    renderCanvas();
   });
 }
+
+/** Whether a part repeats rows of its own (a list, a table), so it cannot go inside a list. */
+const holdsRows = (el) => (el.attrs.kind === "component" && !barcodeOf(el)) || elementsOf(el).some(holdsRows);
 
 function startResize(e, id, hd) {
   const { node: el, parent } = index.get(id);
@@ -689,85 +943,186 @@ function onKey(e) {
     return redo();
   }
   if (inField || !e.target.closest("#canvas-stage")) return;
-  const sel = S.sel && S.sel.type === "el" ? index.get(S.sel.id) : null;
   if (e.key === "Escape") {
     e.preventDefault();
     select(null);
     $("canvas-stage").focus();
     return;
   }
-  if (!sel) return;
-  const el = sel.node;
+  const key = e.key.toLowerCase();
+  if (mod && !e.shiftKey && !e.altKey && key === "a") {
+    e.preventDefault();
+    return selectAll();
+  }
+  if (mod && !e.shiftKey && !e.altKey && key === "v") {
+    e.preventDefault();
+    return pasteParts();
+  }
+  const focused = e.target.closest(".el");
+  if (e.key === " " && focused) {
+    e.preventDefault();
+    const id = Number(focused.dataset.id);
+    // On the only part selected, Space starts adding others to it.
+    if (!S.adding && !severalSelected() && isSelected(id)) return setAdding(true);
+    toggleSelected(id);
+    return;
+  }
+  // On an area's name, Enter and Space select the area, whatever is selected.
+  if ((e.key === "Enter" || e.key === " ") && e.target.closest("[data-select-band]")) return;
+  const els = selectedParts();
+  if (!els.length) return;
+  const several = els.length > 1;
+  const [el] = els;
+  const holder = holderOf(el._id);
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
     return removeSelected();
   }
-  if (mod && e.key.toLowerCase() === "d") {
+  if (mod && key === "d") {
     e.preventDefault();
     return duplicateSelected();
   }
-  if (e.key === "Enter" && textKinds.has(el.attrs.kind)) {
+  if (mod && !e.shiftKey && !e.altKey && (key === "c" || key === "x")) {
+    e.preventDefault();
+    copySelected();
+    if (key === "x") removeSelected();
+    return;
+  }
+  if (e.key === "Enter" && several) {
+    e.preventDefault();
+    if (isSmall()) showSide("props");
+    $("props").querySelector("button").focus();
+    return;
+  }
+  if (e.key === "Enter" && (textKinds.has(el.attrs.kind) || barcodeOf(el))) {
     e.preventDefault();
     const box = $("prop-text") || $("prop-expr");
     if (box) box.focus();
     return;
   }
   const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (dirs[e.key] && mod && e.shiftKey && several) {
+    e.preventDefault();
+    return arrange({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" }[e.key]);
+  }
   if (dirs[e.key]) {
     e.preventDefault();
     const [dx, dy] = dirs[e.key];
     const step = e.altKey || !S.snap ? 1 : S.grid;
     change(() => {
-      const g = geo(el);
-      if (e.shiftKey) {
-        g.w = Math.max(1, g.w + dx * step);
-        g.h = Math.max(el.attrs.kind === "line" ? 0 : 1, g.h + dy * step);
-      } else {
-        g.x += dx * step;
-        g.y += dy * step;
+      for (const part of els) {
+        const g = geo(part);
+        if (e.shiftKey) setGeo(part, { w: Math.max(1, g.w + dx * step), h: Math.max(part.attrs.kind === "line" ? 0 : 1, g.h + dy * step) });
+        else setGeo(part, { x: g.x + dx * step, y: g.y + dy * step });
       }
-      setGeo(el, g);
-      fit(el, sel.parent);
-    }, { coalesce: `key:${el._id}:${e.shiftKey ? "size" : "move"}` });
+      fitAll(els, holder);
+    }, { coalesce: `key:${selectedIds().join()}:${e.shiftKey ? "size" : "move"}` });
     const g = geo(el);
     announce(e.shiftKey ? t("msg.size", { w: g.w, h: g.h }) : t("msg.at", { x: g.x, y: g.y }));
   }
 }
 
 function removeSelected() {
-  if (!S.sel || S.sel.type !== "el") return;
-  const { node, parent } = index.get(S.sel.id);
-  const label = partName(node);
+  const els = selectedParts();
+  if (!els.length) return;
+  const holder = holderOf(els[0]._id);
   S.sel = null;
-  change(() => { parent.children.splice(parent.children.indexOf(node), 1); });
-  announce(t("msg.removed", { part: label }));
+  S.adding = false;
+  $("canvas-stage").classList.remove("adding");
+  change(() => { holder.children = holder.children.filter((c) => !els.includes(c)); });
+  announce(els.length > 1 ? t("msg.removedSeveral", { n: els.length }) : t("msg.removed", { part: partName(els[0]) }));
   $("canvas-stage").focus();
 }
 
+/** Copies of parts, with ids of their own. */
+const copiesOf = (els) => els.map((el) => reId(JSON.parse(JSON.stringify(el))));
+/** Moves parts by `by` points right and down, or as far as their container lets them. */
+function nudge(els, by, container) {
+  for (const el of els) {
+    const g = geo(el);
+    setGeo(el, { x: g.x + by, y: g.y + by });
+  }
+  fitAll(els, container);
+}
+
 function duplicateSelected() {
-  if (!S.sel || S.sel.type !== "el") return;
-  const { node, parent } = index.get(S.sel.id);
-  const copy = reId(JSON.parse(JSON.stringify(node)));
-  const g = geo(node);
-  const spot = { x: g.x + 10, y: g.y + 10 };
+  const els = selectedParts();
+  if (!els.length) return;
+  const holder = holderOf(els[0]._id);
+  const copies = copiesOf(els);
   change(() => {
-    parent.children.splice(parent.children.indexOf(node) + 1, 0, copy);
+    const last = Math.max(...els.map((el) => holder.children.indexOf(el)));
+    // In the order they are drawn, whatever the order they were selected in.
+    const order = els.map((_, i) => i).sort((a, b) => holder.children.indexOf(els[a]) - holder.children.indexOf(els[b]));
+    holder.children.splice(last + 1, 0, ...order.map((i) => copies[i]));
     index = indexTree(S.root);
-    setGeo(copy, spot);
-    fit(copy, parent);
-    S.sel = { type: "el", id: copy._id };
+    nudge(copies, 10, holder);
+    S.sel = parts(copies.map((c) => c._id));
   });
   select(S.sel, { focus: true });
-  announce(t("msg.duplicated"));
+  announce(copies.length > 1 ? t("msg.duplicatedSeveral", { n: copies.length }) : t("msg.duplicated"));
+}
+
+function copySelected() {
+  const els = selectedParts();
+  if (!els.length) return;
+  const holder = holderOf(els[0]._id);
+  const drawn = [...els].sort((a, b) => holder.children.indexOf(a) - holder.children.indexOf(b));
+  S.clip = { parts: JSON.stringify(drawn), ids: selectedIds(), container: holder._id, dataset: datasetOfContainer(S.root, holder, index)?.attrs.name || null, pasted: 0 };
+  announce(t("msg.copied", { n: els.length }));
+}
+
+/** Pastes into the selected area, or inside the selected frame or list, or next to the selected part. */
+function pasteParts() {
+  if (!S.clip) return announce(t("msg.nothingToPaste"));
+  const copies = copiesOf(JSON.parse(S.clip.parts));
+  const inside = selectedIds().length === 1 && !S.clip.ids.includes(S.sel.id) && innerContainer(index.get(S.sel.id).node);
+  const where = selectedIds().length ? inside || holderOf(S.sel.id) : null;
+  const dataset = where ? datasetOfContainer(S.root, where, index)?.attrs.name || null : null;
+  const names = (n) => (n.children.length ? n.children.some(names) : /\$F\{/.test(n.text || ""));
+  if (dataset && copies.some(holdsRows)) return announce(t("msg.listInList"), "bad");
+  if (dataset !== S.clip.dataset && copies.some(names)) return announce(t("msg.pasteFields"), "bad");
+  change(() => {
+    const container = where || defaultTarget();
+    container.children.push(...copies);
+    index = indexTree(S.root);
+    // Next to the ones they are copies of, or in the same place of another area.
+    if (container._id === S.clip.container) S.clip.pasted += 1;
+    nudge(copies, container._id === S.clip.container ? 10 * S.clip.pasted : 0, container);
+    S.sel = parts(copies.map((c) => c._id));
+  });
+  select(S.sel, { focus: true });
+  announce(t("msg.pasted", { n: copies.length }));
+}
+
+/** Lines up, spaces out or makes the same size the selected parts, as one step of undo. */
+function arrange(how) {
+  const els = selectedParts();
+  const holder = holderOf(els[0]._id);
+  const flat = (el, side) => el.attrs.kind === "line" && num(el, side) <= 1; // a flat line stays flat
+  change(() => {
+    const places = els.map(geo);
+    if (how === "width") els.forEach((el) => { if (!flat(el, "width")) setGeo(el, { w: places[0].w }); });
+    else if (how === "height") els.forEach((el) => { if (!flat(el, "height")) setGeo(el, { h: places[0].h }); });
+    else {
+      const next = how === "across" ? distributePlaces(places, "x") : how === "down" ? distributePlaces(places, "y") : alignPlaces(places, how);
+      els.forEach((el, i) => setGeo(el, next[i]));
+    }
+    els.forEach((el) => fit(el, holder));
+    const same = els.every((el, i) => JSON.stringify(geo(el)) === JSON.stringify(places[i]));
+    return !same;
+  });
+  announce(t(`arrange.${how}.done`, { n: els.length, w: geo(els[0]).w, h: geo(els[0]).h }));
 }
 
 function reorder(toFront) {
-  const { node, parent } = index.get(S.sel.id);
+  const holder = holderOf(S.sel.id);
+  const picked = holder.children.filter((c) => isSelected(c._id));
   change(() => {
-    const els = parent.children;
-    els.splice(els.indexOf(node), 1);
-    if (toFront) els.push(node);
-    else els.splice(els.findIndex((c) => c.tag === "element") === -1 ? els.length : els.findIndex((c) => c.tag === "element"), 0, node);
+    const els = holder.children.filter((c) => !picked.includes(c));
+    const first = els.findIndex((c) => c.tag === "element");
+    els.splice(toFront || first === -1 ? els.length : first, 0, ...picked);
+    holder.children = els;
   });
 }
 
@@ -780,7 +1135,7 @@ const humanize = (name) => name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g
 function defaultTarget() {
   if (S.sel && S.sel.type === "el") {
     const { node, parent } = index.get(S.sel.id);
-    return innerContainer(node) || parent;
+    return (!severalSelected() && innerContainer(node)) || parent;
   }
   const key = S.sel && S.sel.type === "band" ? S.sel.key : "detail:0";
   const b = bandList.find((x) => x.key === key) || bandList.find((x) => x.kind === "detail");
@@ -796,13 +1151,18 @@ function addThing(payload, container, at) {
     added = payload.type === "field" ? addField(payload.field, container, at) : addPart(payload.part, container, at);
     if (!added) return false;
     index = indexTree(S.root);
-    S.sel = { type: "el", id: added._id };
+    S.sel = parts([added._id]);
+    S.adding = false;
   });
   if (added) {
     select(S.sel, { focus: true });
     if (payload.type === "part" && payload.part === "staticText") {
       const box = $("prop-text");
       if (box) { box.focus(); box.select(); }
+    }
+    if (payload.type === "part" && (payload.part === "qr" || payload.part === "barcode")) {
+      const box = $("prop-text");
+      if (box) { box.focus(); box.select(); openPicker(box, null); }
     }
     if (payload.type === "part" && payload.part === "field") {
       const box = $("prop-text");
@@ -913,7 +1273,7 @@ function addList(f, container, at) {
   return list;
 }
 
-const PART_SIZES = { staticText: [120, 20], field: [140, 20], line: [200, 1], rectangle: [120, 60], ellipse: [60, 60], image: [80, 60], pageNumber: [100, 20], today: [110, 20] };
+const PART_SIZES = { staticText: [120, 20], field: [140, 20], line: [200, 1], rectangle: [120, 60], ellipse: [60, 60], image: [80, 60], pageNumber: [100, 20], today: [110, 20], qr: [80, 80], barcode: [160, 50] };
 
 function addPart(part, container, at) {
   const [w, hh] = PART_SIZES[part];
@@ -931,6 +1291,9 @@ function addPart(part, container, at) {
   } else if (part === "today") {
     el = newElement("textField", p.x, p.y, w, hh, { pattern: "MMM d, yyyy" });
     setMainText(el, TODAY);
+  } else if (part === "qr" || part === "barcode") {
+    const kind = part === "qr" ? "QRCode" : "Code128";
+    el = newBarcode(kind, p.x, p.y, w, hh, javaString(BARCODES[kind].sample));
   } else if (part === "image") {
     el = newElement("image", p.x, p.y, w, hh, { scaleImage: "RetainShape" });
   } else {
@@ -1254,6 +1617,7 @@ function pickerFollow(box) {
     if (!picker.items.length) return closePicker();
     return drawPicker();
   }
+  if (picker) closePicker(); // the whole list was open: what is typed is text
   if (v[caret - 1] === "{" && v[caret - 2] !== "\\" && v[caret - 2] !== "{") openPicker(box, caret - 1);
 }
 
@@ -1283,6 +1647,17 @@ function applyText(el, text) {
 
 let uid = 0;
 const nextId = () => `p${++uid}`;
+
+/** Asks before something that takes more than it seems. Gives a promise of the answer. */
+function ask(title, text, yes) {
+  const d = $("ask");
+  $("ask-h").textContent = title;
+  $("ask-text").textContent = text;
+  $("ask-yes").textContent = yes;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((done) => d.addEventListener("close", () => done(d.returnValue === "yes"), { once: true }));
+}
 
 function field(labelText, control, help) {
   control.id = control.id || nextId();
@@ -1328,15 +1703,20 @@ function focusKey(el) {
   return [el.tagName, el.id, el.getAttribute("aria-label"), el.tagName === "BUTTON" ? el.textContent : "", label].join("|");
 }
 
+let propsShowing = ""; // what the panel was last drawn for
 function renderProps() {
   closePicker();
   const form = $("props");
   const active = form.contains(document.activeElement) ? document.activeElement : null;
   const key = active ? focusKey(active) : null;
   const caret = active && "selectionStart" in active && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
-  const scroll = $("props-side").scrollTop;
+  // Something else is selected: its settings start at the top.
+  const showing = S.sel ? S.sel.key || S.sel.ids.join() : "";
+  const scroll = showing === propsShowing ? $("props-side").scrollTop : 0;
+  propsShowing = showing;
   form.textContent = "";
-  if (S.sel && S.sel.type === "el" && index.has(S.sel.id)) elementProps(form, index.get(S.sel.id).node);
+  if (severalSelected()) severalProps(form);
+  else if (S.sel && S.sel.type === "el" && index.has(S.sel.id)) elementProps(form, index.get(S.sel.id).node);
   else if (S.sel && S.sel.type === "band" && bandList.some((x) => x.key === S.sel.key)) bandProps(form, bandList.find((x) => x.key === S.sel.key));
   else reportProps(form);
   $("props-side").scrollTop = scroll;
@@ -1381,6 +1761,7 @@ function reportProps(form) {
   form.append(section("numbers", t("props.numbers"), {},
     field(t("props.locale"), h("select", { onchange: (e) => { S.locale = e.target.value; schedulePreview(); scheduleSave(); renderProps(); } },
       LOCALES.map((k) => h("option", { value: k, selected: k === S.locale }, t(`locale.${k}`)))), t("props.localeHelp", { sample: sampleOf("#,##0.00") }))));
+  form.append(groupsSection());
   const grid = h("select", { onchange: (e) => { S.grid = Number(e.target.value); renderCanvas(); scheduleSave(); } }, [2, 5, 10].map((g) => h("option", { value: String(g), selected: g === S.grid }, t("props.points", { n: g }))));
   form.append(section("report-adv", t("props.advanced"), { fold: true },
     h("div", { class: "prop" }, check(t("props.autoHeading"), store.get(HEADINGS) !== "no", (v) => store.set(HEADINGS, v ? "yes" : "no"), { id: "auto-heading" })),
@@ -1393,6 +1774,8 @@ function bandProps(form, b) {
   const hh = b.node ? num(b.node, "height") : 0;
   const minH = b.node ? elementsOf(b.node).reduce((m, el) => Math.max(m, num(el, "y") + num(el, "height")), 0) : 0;
   const empty = bandIsEmpty(b);
+  const group = b.groupId && kids(S.root, "group").find((g) => g._id === b.groupId);
+  if (group) groupProps(form, group);
   form.append(section("band", t("props.thisArea"), {},
     h("p", { class: "help" }, t(empty ? "props.bandEmpty" : "props.bandFull")),
     field(t("props.bandHeight"), numberInput(hh, (v) => change(() => {
@@ -1400,12 +1783,194 @@ function bandProps(form, b) {
       node.attrs.height = String(Math.max(minH, Math.round(v)));
     }, { coalesce: `band:${b.key}`, props: false }), { min: String(minH) }), empty ? t("props.heightEmpty") : t("props.heightHelp")),
     h("p", { class: "tech" }, t("band.tech", { name: nm.tech }))));
+  if (group || b.kind === "detail") form.append(groupsSection(group));
   if (!empty) {
-    form.append(h("div", { class: "prop-actions" }, h("button", { type: "button", class: "danger", onclick: () => {
+    form.append(h("div", { class: "prop-actions" }, h("button", { type: "button", onclick: selectAll }, icon("several"), t("props.selectAll")), h("button", { type: "button", class: "danger", onclick: () => {
       change(() => { b.node.children = b.node.children.filter((c) => c.tag !== "element"); b.node.attrs.height = "0"; });
       announce(t("msg.bandEmptied", { band: nm.name }));
     } }, icon("trash"), t("props.emptyBand"))));
   }
+}
+
+// Groups: rows that share a value, with a band before and after each set of them.
+
+/**
+ * What rows can be grouped by: each field, and the month or the year of a date.
+ * `[{ value, label, name, field, pattern }]`: the group's expression, how it reads, a name for
+ * the group, and the field and format its header shows.
+ */
+function groupChoices() {
+  const declared = declaredFields(S.root);
+  const fields = [...S.dataFields, ...declared.filter((d) => !S.dataFields.some((f) => f.name === d.name))].filter((f) => f.type !== "List" && f.type !== "Object");
+  return fields.flatMap((f) => {
+    const cls = (declared.find((d) => d.name === f.name) || f).class;
+    const ref = `$F{${f.name}}`;
+    const out = [{ value: ref, label: f.name, name: f.name, field: f, pattern: f.type === "Date" ? "MMM d, yyyy" : f.type === "Number" ? "#,##0.00" : "" }];
+    if (["java.util.Date", "java.sql.Date", "java.sql.Timestamp"].includes(cls)) {
+      const part = (code) => `${ref} == null ? null : new java.text.SimpleDateFormat("${code}").format(${ref})`;
+      out.push({ value: part("yyyy-MM"), label: t("group.month", { name: f.name }), name: t("group.monthName"), field: f, pattern: "MMMM yyyy" });
+      out.push({ value: part("yyyy"), label: t("group.year", { name: f.name }), name: t("group.yearName"), field: f, pattern: "yyyy" });
+    }
+    return out;
+  });
+}
+
+const headerBandOf = (g) => bandList.find((b) => b.groupId === g._id && b.kind === "groupHeader") || bandList.find((b) => b.groupId === g._id);
+
+function createGroup(choice) {
+  let g = null;
+  change(() => {
+    ensureField(S.root, choice.field.name, choice.field.class, true);
+    const title = newElement("textField", 0, 2, pageInfo(S.root).columnWidth, 20, {
+      bold: "true", vTextAlign: "Middle", blankWhenNull: "true", ...(choice.pattern ? { pattern: choice.pattern } : {}),
+    });
+    setMainText(title, `$F{${choice.field.name}}`);
+    g = addGroup(S.root, groupName(S.root, choice.name), choice.value, [title]);
+  });
+  select({ type: "band", key: headerBandOf(g).key }, { focus: true });
+  announce(t("msg.groupAdded", { name: g.attrs.name }));
+}
+
+/** Changes what a group groups by; its name and the title in its header follow, unless they were changed. */
+function regroup(g, choice) {
+  const was = groupChoices().find((c) => c.value === groupExpression(g));
+  change(() => {
+    ensureField(S.root, choice.field.name, choice.field.class, true);
+    setGroupExpression(g, choice.value);
+    if (!was) return;
+    for (const el of groupParts(g)) {
+      if (el.attrs.kind !== "textField" || mainExpression(el).trim() !== `$F{${was.field.name}}` || (el.attrs.pattern || "") !== was.pattern) continue;
+      setMainText(el, `$F{${choice.field.name}}`);
+      setAttr(el, "pattern", choice.pattern);
+    }
+    const rest = g.attrs.name.startsWith(was.name) && g.attrs.name.slice(was.name.length);
+    if (rest === "" || /^ \d+$/.test(rest)) renameGroup(S.root, g, groupName(S.root, choice.name, g));
+  });
+}
+
+async function dropGroup(g) {
+  // Tried on a copy, to say what goes with it.
+  const copy = JSON.parse(JSON.stringify(S.root));
+  const gone = removeGroup(copy, copy.children.find((c) => c._id === g._id));
+  const name = g.attrs.name;
+  if (gone.parts || gone.kept.length) {
+    const text = [gone.parts ? t(gone.parts === 1 ? "group.askPart" : "group.askParts", { n: gone.parts }) : "",
+      gone.removed.length ? t("group.askRemoved", { names: gone.removed.join(", ") }) : "",
+      gone.kept.length ? t("group.askKept", { names: gone.kept.join(", ") }) : ""].filter(Boolean).join(" ");
+    if (!await ask(t("group.ask", { name }), text, t("group.remove"))) return;
+  }
+  S.sel = null;
+  change(() => { removeGroup(S.root, g); });
+  announce(t("msg.groupRemoved", { name }));
+  $("canvas-stage").focus();
+}
+
+/** The settings of a group, in the panel of its bands. */
+function groupProps(form, g) {
+  const expr = groupExpression(g);
+  const choices = groupChoices();
+  const known = S.groupCustom !== g._id && choices.some((c) => c.value === expr);
+  const by = h("select", { onchange: (e) => {
+    const choice = choices.find((c) => c.value === e.target.value);
+    S.groupCustom = choice ? null : g._id;
+    if (choice) regroup(g, choice);
+    else renderProps();
+  } }, choices.map((c) => h("option", { value: c.value, selected: known && c.value === expr }, c.label)), h("option", { value: "", selected: !known }, t("group.custom")));
+  const name = h("input", { type: "text", value: g.attrs.name, onchange: (e) => {
+    const typed = e.target.value.replace(/[{}]/g, "").trim();
+    if (typed === g.attrs.name) return;
+    if (!typed || groupName(S.root, typed, g) !== typed) {
+      e.target.value = g.attrs.name;
+      return announce(t(typed ? "group.nameTaken" : "group.nameEmpty", { name: typed }), "bad");
+    }
+    change(() => renameGroup(S.root, g, typed));
+  } });
+  const flag = (attr, label, help) => {
+    const id = help ? nextId() : null;
+    return [check(label, g.attrs[attr] === "true", (v) => change(() => setAttr(g, attr, v ? "true" : null)), id ? { "aria-describedby": id } : {}), help ? h("span", { class: "help", id }, help) : null];
+  };
+  form.append(section("group", t("group.settings"), {},
+    field(t("group.by"), by, t("group.sorted")),
+    known ? null : field(t("group.formula"), h("input", { type: "text", value: expr, spellcheck: "false", class: "code-input", oninput: (e) => change(() => {
+      setGroupExpression(g, e.target.value);
+      const { fields } = groupFields();
+      for (const [, n] of e.target.value.matchAll(/\$F\{([^{}]+)\}/g)) {
+        const f = fields.find((x) => x.name === n);
+        if (f) ensureField(S.root, n, f.class, true);
+      }
+    }, { coalesce: `${g._id}:expr`, props: false }) }), t("group.formulaHelp")),
+    field(t("group.name"), name),
+    h("div", { class: "prop toggles" },
+      flag("startNewPage", t("group.newPage")),
+      flag("reprintHeaderOnEachPage", t("group.reprint")),
+      flag("keepTogether", t("group.together"), t("group.togetherHelp"))),
+    field(t("group.room"), numberInput(num(g, "minHeightToStartNewPage"), (v) => change(() => setAttr(g, "minHeightToStartNewPage", v > 0 ? Math.round(v) : null), { coalesce: `${g._id}:room`, props: false }), { min: "0" }), t("group.roomHelp")),
+    h("div", { class: "row-btns" }, h("button", { type: "button", class: "danger", onclick: () => dropGroup(g) }, icon("trash"), t("group.remove")))));
+}
+const groupFields = () => ({ fields: [...S.dataFields, ...declaredFields(S.root)] });
+
+/** The groups of the report, in order, and a way to add one. `current` is the one being changed. */
+function groupsSection(current = null) {
+  const groups = kids(S.root, "group");
+  const sec = section("groups", t(current ? "group.all" : "group.title"), {});
+  if (!current) sec.append(h("p", { class: "help" }, t("group.about")));
+  if (groups.length && !(current && groups.length === 1)) {
+    const move = (g, by) => {
+      change(() => moveGroup(S.root, g, by));
+      const at = kids(S.root, "group").indexOf(g) + 1;
+      announce(t("msg.groupMoved", { name: g.attrs.name, n: at, of: groups.length }));
+      // At an end, the button that was pressed is off: the other one takes the focus.
+      if (!$("props").contains(document.activeElement) || document.activeElement.disabled) $("props").querySelector(`[data-group="${g._id}"] button:not(.group-name):not(:disabled)`)?.focus();
+    };
+    sec.append(h("ol", { class: "groups" }, groups.map((g, i) => h("li", { dataset: { group: String(g._id) }, class: g === current ? "current" : "" },
+      h("button", { type: "button", class: "group-name", "aria-current": g === current ? "true" : null, title: t("group.open", { name: g.attrs.name }), onclick: () => select({ type: "band", key: headerBandOf(g).key }, { focus: true }) }, g.attrs.name),
+      h("button", { type: "button", class: "icon-btn", disabled: i === 0, "aria-label": t("group.up", { name: g.attrs.name }), title: t("group.up", { name: g.attrs.name }), onclick: () => move(g, -1) }, icon("up")),
+      h("button", { type: "button", class: "icon-btn", disabled: i === groups.length - 1, "aria-label": t("group.down", { name: g.attrs.name }), title: t("group.down", { name: g.attrs.name }), onclick: () => move(g, 1) }, icon("down"))))));
+    if (groups.length > 1) sec.append(h("p", { class: "help" }, t("group.order")));
+  }
+  const used = new Set(groups.map(groupExpression));
+  const choices = groupChoices().filter((c) => !used.has(c.value));
+  if (choices.length) {
+    const by = h("select", {}, choices.map((c) => h("option", { value: c.value }, c.label)));
+    const prop = field(t("group.addBy"), by, current ? null : t("group.sorted"));
+    const row = h("div", { class: "add-row" });
+    by.replaceWith(row);
+    row.append(by, h("button", { type: "button", id: "add-group", class: "btn small", onclick: () => createGroup(choices.find((c) => c.value === by.value)) }, t("group.add")));
+    sec.append(prop);
+  } else if (!groups.length) sec.append(h("p", { class: "help" }, t("group.noFields")));
+  return sec;
+}
+
+/** The panel for several parts: lining them up, spacing them, and what can be done to all of them. */
+function severalProps(form) {
+  const els = selectedParts();
+  const holder = holderOf(els[0]._id);
+  const band = bandList.find((b) => b.node === holder);
+  setTitle(t("several.title", { n: els.length }), band ? bandName(band).name : partName(holder.tag === "contents" ? index.get(holderOf(holder._id)._id).parent : holder));
+  const row = (label, items) => h("div", { class: "prop" }, h("span", { class: "label" }, label),
+    h("div", { class: "seg", role: "group", "aria-label": label }, items.map(([how, ic, off]) => h("button", {
+      type: "button", "aria-label": t(`arrange.${how}`), title: t(`arrange.${how}`), disabled: !!off, dataset: { arrange: how }, onclick: () => arrange(how),
+    }, icon(ic)))));
+  const few = els.length < 3;
+  form.append(section("arrange", t("several.arrange"), {},
+    h("div", { class: "align-row" },
+      row(t("several.alignAcross"), [["left", "partsLeft"], ["center", "partsCenter"], ["right", "partsRight"]]),
+      row(t("several.alignDown"), [["top", "partsTop"], ["middle", "partsMiddle"], ["bottom", "partsBottom"]])),
+    h("div", { class: "align-row" },
+      row(t("several.space"), [["across", "spaceAcross", few], ["down", "spaceDown", few]]),
+      row(t("several.size"), [["width", "sameWidth"], ["height", "sameHeight"]])),
+    h("p", { class: "help" }, `${few ? `${t("several.spaceHelp")} ` : ""}${t("several.sizeHelp")}`)));
+  form.append(partActions());
+}
+
+/** The buttons under a part's (or several parts') settings. */
+function partActions() {
+  return h("div", { class: "prop-actions" },
+    h("button", { type: "button", onclick: duplicateSelected }, icon("copy"), t("props.duplicate")),
+    h("button", { type: "button", onclick: () => reorder(true) }, icon("front"), t("props.toFront")),
+    h("button", { type: "button", onclick: () => reorder(false) }, icon("back"), t("props.toBack")),
+    h("button", { type: "button", id: "select-several", "aria-pressed": String(S.adding), title: t("props.severalHelp"), onclick: () => setAdding(!S.adding) }, icon("several"), t("props.several")),
+    h("button", { type: "button", class: "danger", onclick: removeSelected }, icon("trash"), t("props.delete")));
 }
 
 /** An example of a number or date format, as the preview's language writes it. */
@@ -1445,26 +2010,28 @@ function elementProps(form, el) {
   const ed = (fn, key) => change(fn, { coalesce: key ? `${el._id}:${key}` : null, props: !key });
   const st = effectiveStyle(S.root, el);
   const isText = kind === "staticText" || kind === "textField";
-  const expr = kind === "textField" ? (child(el, "expression") || {}).text || "" : "";
-  const shownText = kind === "staticText" ? staticToText((child(el, "text") || {}).text || "") : kind === "textField" ? expressionToText(expr) : null;
-  const isFormula = kind === "textField" && shownText === null;
+  const barcode = barcodeOf(el);
+  const hasExpr = kind === "textField" || !!barcode;
+  const expr = hasExpr ? mainExpression(el) : "";
+  const shownText = kind === "staticText" ? staticToText((child(el, "text") || {}).text || "") : hasExpr ? expressionToText(expr) : null;
+  const isFormula = hasExpr && shownText === null;
   const isToday = kind === "textField" && expr.trim() === TODAY;
-  if (isFormula && !isToday) setTitle(t("kind.formula"), t("kind.formula.about"));
+  if (isFormula && !isToday && !barcode) setTitle(t("kind.formula"), t("kind.formula.about"));
   else setTitle(partName(el), t(`kind.${kind}.about`, {}, ""));
 
-  if (isText) {
-    const textSec = section("text", t("props.text"), {});
+  if (isText || barcode) {
+    const textSec = barcode ? barcodeSection(el, ed) : section("text", t("props.text"), {});
     if (isToday) {
       textSec.append(h("p", { class: "help strong" }, t("props.today")));
     } else if (isFormula) {
-      textSec.append(h("p", { class: "formula-note" }, t("props.isFormula"), " ", h("button", { type: "button", class: "insert-btn", onclick: () => {
+      textSec.append(h("p", { class: "formula-note" }, t(barcode ? "barcode.isFormula" : "props.isFormula"), " ", h("button", { type: "button", class: "insert-btn", onclick: () => {
         S.open.add("adv");
         renderProps();
         $("prop-expr")?.focus();
       } }, t("props.showFormula"))));
     } else {
       const box = h("textarea", {
-        id: "prop-text", rows: "2", spellcheck: "true", "aria-label": t("props.textBox"), "aria-autocomplete": "list", "aria-expanded": "false",
+        id: "prop-text", rows: "2", spellcheck: "true", "aria-label": t(barcode ? "barcode.value" : "props.textBox"), "aria-autocomplete": "list", "aria-expanded": "false",
         "aria-describedby": "prop-text-help",
         oninput: (e) => {
           ed(() => { applyText(el, e.target.value); }, "text");
@@ -1479,7 +2046,7 @@ function elementProps(form, el) {
         onkeydown: pickerKey,
         onblur: () => setTimeout(() => { if (picker && document.activeElement !== picker.box) closePicker(); }, 120),
       }, shownText);
-      textSec.append(h("div", { class: "prop text-prop" }, box,
+      textSec.append(h("div", { class: "prop text-prop" }, barcode ? h("label", { for: "prop-text" }, t("barcode.value")) : null, box,
         h("div", { class: "text-tools" },
           h("button", { type: "button", class: "insert-btn", "aria-haspopup": "listbox", onclick: () => { box.focus(); openPicker(box, null); } }, h("span", { class: "pill" }, "+"), t("props.insertField")),
           h("span", { class: "help", id: "prop-text-help" }, t("props.textHelp")))));
@@ -1494,8 +2061,10 @@ function elementProps(form, el) {
       textSec.append(field(t("props.format"), patSel));
       if (!known) textSec.append(field(t("props.formatCode"), h("input", { type: "text", value: pat, spellcheck: "false", oninput: (e) => ed(() => setAttr(el, "pattern", e.target.value), "pattern") }), t("props.formatHelp")));
     }
+    if (barcode) barcodeOptions(textSec, el, ed);
     form.append(textSec);
-
+  }
+  if (isText) {
     // Look
     const size = parseFloat(st.fontSize) || 10;
     const toggle = (attr, text, aria) => h("button", { type: "button", "aria-pressed": String(st[attr] === "true"), "aria-label": aria, title: aria, style: { fontWeight: attr === "bold" ? "800" : "650", fontStyle: attr === "italic" ? "italic" : "normal", textDecoration: attr === "underline" ? "underline" : "none", fontFamily: "Georgia, serif" },
@@ -1558,7 +2127,7 @@ function elementProps(form, el) {
       check(t("props.noBackground"), !filled, (v) => ed(() => setAttr(el, "mode", v ? null : "Opaque"))))));
     form.append(bordersSection(el, ed));
   }
-  if (!["staticText", "textField", "line", "rectangle", "ellipse", "image", "frame"].includes(kind)) {
+  if (!["staticText", "textField", "line", "rectangle", "ellipse", "image", "frame"].includes(kind) && !barcode) {
     const inner = innerContainer(el);
     form.append(h("p", { class: "kept" }, inner ? t("props.listAbout", { name: listFieldOf(inner) || "" }) : t("props.cannotEdit")));
   }
@@ -1607,19 +2176,47 @@ function elementProps(form, el) {
   if (matched === "custom") {
     adv.append(field(t("props.whenFormula"), h("input", { type: "text", value: pwText, spellcheck: "false", class: "code-input", oninput: (e) => ed(() => setWhen(e.target.value), "printWhen") }), t("props.whenHelp")));
   }
-  if (kind === "textField") {
+  if (hasExpr) {
     adv.append(h("div", { class: `prop formula${isFormula ? " is-formula" : ""}` },
       h("label", { for: "prop-expr" }, t("props.formula")),
       h("textarea", { id: "prop-expr", rows: isFormula ? "4" : "2", spellcheck: "false", class: "code-input", oninput: (e) => ed(() => { setMainText(el, e.target.value); declareFieldsOf(el, e.target.value); }, "expr"), onchange: () => renderProps() }, expr),
-      h("span", { class: "help" }, t(isFormula ? "props.formulaHelpFx" : "props.formulaHelp"))));
+      h("span", { class: "help" }, t(barcode ? "barcode.formulaHelp" : isFormula ? "props.formulaHelpFx" : "props.formulaHelp"))));
   }
   form.append(adv);
 
-  form.append(h("div", { class: "prop-actions" },
-    h("button", { type: "button", onclick: duplicateSelected }, icon("copy"), t("props.duplicate")),
-    h("button", { type: "button", onclick: () => reorder(true) }, icon("front"), t("props.toFront")),
-    h("button", { type: "button", onclick: () => reorder(false) }, icon("back"), t("props.toBack")),
-    h("button", { type: "button", class: "danger", onclick: removeSelected }, icon("trash"), t("props.delete"))));
+  form.append(partActions());
+}
+
+/** What kind of barcode it is. Changing it gives a barcode that still has its sample value one the new kind can draw. */
+function barcodeSection(el, ed) {
+  const { comp, kind } = barcodeOf(el);
+  const option = (k) => h("option", { value: k, selected: k === kind }, t(`barcode.${k}`));
+  const family = (f) => h("optgroup", { label: t(`barcode.family.${f}`) }, Object.keys(BARCODES).filter((k) => BARCODES[k].family === f).map(option));
+  return section("barcode", t("barcode.title"), {}, field(t("barcode.type"), h("select", { onchange: (e) => ed(() => {
+    const to = e.target.value;
+    const isSample = kind in BARCODES && mainExpression(el) === javaString(BARCODES[kind].sample);
+    setBarcodeKind(el, to);
+    if (isSample) setMainText(el, javaString(BARCODES[to].sample));
+  }) }, kind === "barbecue" ? h("option", { value: kind, selected: true }, `Barbecue: ${comp.attrs.type || "Code128"}`) : null, ["matrix", "general", "products", "postal"].map(family)),
+  kind === "barbecue" ? null : t(`barcode.${kind}.help`)));
+}
+
+/** The settings of a barcode of its kind: how much damage a QR code stands, where the text goes, the color. */
+function barcodeOptions(sec, el, ed) {
+  const { comp, kind, linear } = barcodeOf(el);
+  const pick = (label, attr, options, fallback, help) => {
+    const value = comp.attrs[attr] || fallback;
+    return field(label, h("select", { onchange: (e) => ed(() => setAttr(comp, attr, e.target.value)) },
+      options.map((o) => h("option", { value: o, selected: o === value }, t(`barcode.${attr}.${o}`)))), help);
+  };
+  if (kind === "QRCode") {
+    sec.append(pick(t("barcode.level"), "errorCorrectionLevel", ["L", "M", "Q", "H"], "L", t("barcode.levelHelp")));
+    sec.append(h("div", { class: "colors" }, h("label", {}, t("props.color"), colorInput(effectiveStyle(S.root, el).forecolor, (v) => ed(() => setAttr(el, "forecolor", v), "fore"), t("barcode.color")))));
+  } else if (kind === "barbecue") {
+    sec.append(check(t("barcode.drawText"), comp.attrs.drawText !== "false", (v) => ed(() => { comp.attrs.drawText = String(v); })));
+  } else if (linear) {
+    sec.append(pick(t("barcode.text"), "textPosition", ["bottom", "top", "none"], "bottom"));
+  }
 }
 
 function bordersSection(el, ed) {
@@ -1662,6 +2259,7 @@ function explain(raw) {
   if ((m = /parameter `([^`]+)` is not declared/.exec(s))) return { title: t("err.param", { name: m[1] }), hint: t("err.fieldHint") };
   if ((m = /(?:variable `([^`]+)` is not declared|unknown variable `([^`]+)`)/.exec(s))) return { title: t("err.variable", { name: m[1] || m[2] }), hint: t("err.fieldHint") };
   if ((m = /cannot parse expression `([\s\S]*?)`:/.exec(s))) return { title: t("err.parse", { formula: short(m[1].trim()) }), hint: t("err.parseHint") };
+  if ((m = /barcode `([\s\S]*?)`: /.exec(s))) return { title: t("err.barcode", { code: short(m[1]) }), hint: t("err.barcodeHint") };
   if (/used as a boolean condition/.test(s)) return { title: t("err.condition"), hint: t(S.rows.length ? "err.conditionHint" : "err.needsData") };
   if (/\.format\(null\)/.test(s)) return { title: t("err.formatNull"), hint: t(S.rows.length ? "err.formatNullHint" : "err.needsData") };
   if (/format\(\) cannot format/.test(s)) return { title: t("err.formatType"), hint: t("err.formatTypeHint") };
@@ -1825,6 +2423,14 @@ function exportReport(format) {
 // ---------------------------------------------------------------------------------------------
 // Opening, starting and keeping work
 
+/** A new report starts with nothing selected, and nothing copied from the one before. */
+function forgetSelection() {
+  S.sel = null;
+  S.adding = false;
+  S.clip = null;
+  $("canvas-stage").classList.remove("adding");
+}
+
 /** Reads a template (and the files it imports) into the designer. */
 function openTemplate(text, resources = {}, name = "report") {
   const tree = engine.toTree(text, { resources });
@@ -1832,7 +2438,7 @@ function openTemplate(text, resources = {}, name = "report") {
   if (tree.tag !== "jasperReport") throw new Error(t("msg.styleTemplate"));
   S.root = fromWire(tree);
   S.name = name;
-  S.sel = null;
+  forgetSelection();
   S.undo = [];
   S.redo = [];
   S.coalesce = null;
@@ -1846,7 +2452,8 @@ async function startWith(kind) {
       S.name = "report";
       S.resources = {};
       setParams("{}", false);
-      S.sel = null; S.undo = []; S.redo = [];
+      forgetSelection();
+      S.undo = []; S.redo = [];
       setData(`[\n  {"name": "Ana Peña", "city": "Santo Domingo", "amount": 1250.5},\n  {"name": "Luis Mejía", "city": "Santiago", "amount": 980}\n]`, false);
     } else {
       const files = kind === "invoice" ? ["invoices.ferro", "parts.ferro", "invoices.json"] : ["employees.ferro", null, "employees.json"];
@@ -1934,6 +2541,12 @@ function setZoom(z) {
   scheduleSave();
 }
 
+/** On a small screen, which panel is under the page: "add" (the data and the parts) or "props". */
+function showSide(side) {
+  document.body.dataset.side = side;
+  document.querySelectorAll("button[data-side]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.side === side)));
+}
+
 function openGuide() {
   closeMenus();
   const d = $("guide");
@@ -1964,7 +2577,8 @@ function wire() {
     const elDiv = e.target.closest(".el");
     if (elDiv) {
       const id = Number(elDiv.dataset.id);
-      if (!(S.sel && S.sel.type === "el" && S.sel.id === id)) select({ type: "el", id }, { focus: true });
+      // With several parts selected, or while adding, Tab goes over the parts and changes nothing.
+      if (!isSelected(id) && !S.adding && !severalSelected()) select(parts([id]), { focus: true });
     }
   });
   stage.addEventListener("click", (e) => {
@@ -1973,7 +2587,7 @@ function wire() {
   });
   // Double-click a text to change what it says.
   stage.addEventListener("dblclick", (e) => {
-    if (!e.target.closest(".el")) return;
+    if (!e.target.closest(".el") || severalSelected()) return;
     const box = $("prop-text") || $("prop-expr");
     if (box) { box.focus(); box.select(); }
   });
@@ -2037,6 +2651,7 @@ function wire() {
   $("zoom-out").addEventListener("click", () => setZoom(S.zoom / 1.25));
   $("zoom-label").addEventListener("click", () => { fitZoom(); renderCanvas(); scheduleSave(); });
   $("snap").addEventListener("change", (e) => { S.snap = e.target.checked; renderCanvas(); scheduleSave(); });
+  document.querySelectorAll("button[data-side]").forEach((b) => b.addEventListener("click", () => showSide(b.dataset.side)));
   $("tab-design").addEventListener("click", () => setView("design"));
   $("tab-preview").addEventListener("click", () => setView("preview"));
   $("views").addEventListener("keydown", (e) => {

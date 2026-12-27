@@ -338,15 +338,30 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
           (fuente, tamaño, negrita, cursiva, subrayado, colores), Alineación, Borde, y, plegadas, Posición y tamaño y Avanzado (crecer si el
           texto es largo, en blanco cuando no hay valor, mostrar solo cuando, la fórmula). Los formatos de número se eligen por un ejemplo (1,234.56,
           $1,234.56, 12%, 2026-11-24). <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshace; las flechas mueven.</li>
+        <li>Selecciona varias partes de un área para moverlas, copiarlas, duplicarlas, eliminarlas o alinearlas juntas: <kbd>Shift</kbd> o
+          <kbd>Ctrl</kbd> + clic, un rectángulo dibujado sobre papel vacío, <kbd>Ctrl</kbd>+<kbd>A</kbd>, o solo con el teclado
+          <kbd>Espacio</kbd> sobre una parte, después <kbd>Tab</kbd> hasta otra y <kbd>Espacio</kbd> otra vez. El panel las alinea
+          (izquierda, centro, derecha, arriba, medio, abajo), deja el mismo espacio entre ellas y les da el ancho o el alto de la primera
+          seleccionada. En una pantalla táctil, pulsa Seleccionar varias y tócalas.</li>
+        <li>Agrupa las filas: sin nada seleccionado, o con Cada fila de tus datos seleccionada, elige en Grupos por qué agruparlas (un
+          campo, o el mes o el año de una fecha). Aparecen dos áreas, antes y después de cada grupo, y los ajustes del grupo están en el
+          panel de cualquiera de las dos: por qué agrupa, su nombre, empezar cada uno en una página nueva, repetir su inicio en cada página,
+          el espacio que necesita para empezar, su orden entre los demás grupos (cada uno va dentro del que tiene encima) y Quitar este
+          grupo, que también se lleva los totales que solo el grupo muestra y deja los demás sumando todo el reporte. Las filas deben venir
+          ordenadas por lo que las agrupa: empieza un grupo nuevo cada vez que cambia el valor.</li>
+        <li>Agrega un código de barras o un QR desde Agregar a la página, y di qué contiene como en un cuadro Texto, con palabras y campos. Su
+          tipo puede ser QR, Data Matrix, PDF417, Code 128, Code 39, GS1-128, Interleaved 2 of 5, Codabar, EAN-13, EAN-8, UPC-A, UPC-E,
+          POSTNET, Royal Mail o USPS Intelligent Mail; la página lo dibuja con la primera fila de tus datos.</li>
         <li>Descargar PDF (el botón principal), o Excel, Word o PowerPoint desde su menú; la pestaña Vista previa muestra el PDF, que se vuelve a hacer un momento
           después de cada cambio. Archivo guarda la plantilla como <code>.ferro</code> o <code>.jrxml</code> (JasperReports 7). Cuando el reporte
           no se puede hacer, un mensaje sobre la página dice por qué en palabras sencillas y qué hacer, con el mensaje del propio motor en
           Detalles técnicos.</li>
       </ol>
-      <p>Las partes que todavía no puede editar (gráficos, tablas, crosstabs, subreportes, códigos de barras) se muestran como cajas y se guardan tal como estaban.
+      <p>Las partes que todavía no puede editar (gráficos, tablas, crosstabs, subreportes) se muestran como cajas y se guardan tal como estaban.
         Las imágenes se guardan dentro de la plantilla como URI <code>data:</code>, que ferroreport lee y JasperReports no: dale a
         JasperReports la imagen como archivo. Un <code>.ferro</code> que guarda tiene todas las posiciones escritas, como lo escribe
-        <code>convert</code>, y los <code>import</code> y <code>def</code> quedan expandidos.</p>
+        <code>convert</code>, y los <code>import</code> y <code>def</code> quedan expandidos. <i>Dejar cada uno en una sola
+        página</i> de un grupo (<code>keepTogether</code>) se guarda para JasperReports; ferroreport todavía no lo aplica.</p>
       <p>Los editores pueden hacer lo mismo desde JavaScript: <code>toTree(template)</code> da cualquier plantilla como un árbol de su forma JRXML 7,
         y <code>fromTree(tree, "ferro" | "jrxml")</code> la vuelve a escribir (ver <a href="#js">JavaScript</a>).</p>
 

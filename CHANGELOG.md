@@ -10,6 +10,22 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
   byte). `tools/oracle/pom.xml` lists the jars, and `tools/compare.py --explain` names the words
   that moved.
+- **Designer: groups** (#102). Group the rows by a field, or by the month or year of a date: the
+  group gets an area before and after its rows, a name, and settings (start on a new page, print
+  its start again on every page, room to start, keep on one page for JasperReports). Groups can be
+  reordered and removed; removing one takes out the totals only it showed and leaves nothing that
+  names it. A group opened without a header or footer has a place for them.
+- **Designer: several parts at once** (#100). Shift or Ctrl + click, a rectangle on empty paper,
+  Ctrl+A, or Space and Tab from the keyboard; then move, delete, duplicate, copy, cut and paste
+  them together, align them, space them evenly, and give them the same width or height. Every
+  action is one step of undo.
+- **Designer: barcodes and QR codes** (#103). Add and edit the 15 barcode4j and ZXing types the
+  engine draws, with their value as text and fields; the page draws the real barcode with the
+  first row of the data.
+- **Designer on small screens:** the page and its panels fit a phone's screen (they did not fit
+  below about 800 pixels).
+- Converting a template to `.ferro` no longer writes the line breaks inside an empty band
+  as a text (`groupFooter 0 := "\n\t"`).
 
 ## 1.11.0
 

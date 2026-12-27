@@ -237,7 +237,7 @@ que el JRXML, se puede escribir sin diseñador, y sus reportes son accesibles po
 Para hacer una plantilla sin escribirla, usa el **[diseñador](https://cristianencarnacion.github.io/ferroreport/designer/)**: corre en el
 navegador (no se sube nada), en español o en inglés: muestra los campos de una muestra de tus
 datos, te deja arrastrarlos a la página y darles estilo, escribe los textos con sus campos como
-`Factura {number}`, sin código, enseña el PDF en su vista previa, lo descarga en PDF, Excel o
+`Factura {number}`, sin código, agrupa las filas, agrega códigos de barras y QR, enseña el PDF en su vista previa, lo descarga en PDF, Excel o
 Word, y guarda `.ferro` y `.jrxml`.
 
 ```text
@@ -606,7 +606,7 @@ que la respuesta honesta a "¿cuál uso?" depende de lo que hagas.
 | Reportes de datos: grupos, totales, "página X de Y", crosstabs, gráficos, un millón de filas | **ferroreport** o JasperReports | Bandas, grupos, variables y valores tardíos son de lo que está hecho el formato; las filas entran y las páginas salen sin acumularse (un millón de filas en 19 MB). En Typst eso lo programas tú, y el documento se arma en memoria |
 | Una plantilla a PDF, Excel, Word, PowerPoint, OpenDocument, CSV y HTML | **ferroreport**, JasperReports, Carbone | Typst escribe PDF, PNG y SVG (HTML es experimental), no hojas de cálculo ni Word |
 | Plantillas que diseña gente de negocio en Word o LibreOffice | **Carbone** | Las plantillas salen de Jaspersoft Studio, se escriben como texto o se hacen en su [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), una primera versión que corre en el navegador |
-| Diseñador visual, visores, servidor de reportes, tableros | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio y Server | Un primer [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), sencillo (campos, textos, formas, imágenes, estilos; aún sin gráficos, tablas ni grupos); nada de lo demás todavía |
+| Diseñador visual, visores, servidor de reportes, tableros | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio y Server | Un primer [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), sencillo (campos, textos, formas, imágenes, estilos, grupos, códigos de barras; aún sin gráficos ni tablas); nada de lo demás todavía |
 | Páginas que ya tienes en HTML y CSS | **Chromium** (Gotenberg, Puppeteer), WeasyPrint | Un navegador por documento es pesado y no sabe de totales por página ni de bandas |
 | PDF para archivo y reguladores, en código abierto | **ferroreport**, Typst | PDF/UA-1 y PDF/A-2/3 verificados con veraPDF en cada cambio, adjuntos (facturas PDF/A-3), cifrado AES-256; Typst también escribe PDF/A y PDF/UA-1. JasperReports 7 sacó su etiquetado de PDF más reciente de la edición gratuita |
 | Plantillas que suben tus propios clientes | **ferroreport**, Typst | Las expresiones vienen de una lista cerrada y nada se deserializa; JasperReports compila las plantillas a Java |
@@ -655,9 +655,9 @@ códigos de barras y un formato de plantilla propio. Lo que viene, en versiones 
 
 - **Un diseñador visual** en el navegador, para `.ferro` y JRXML: la [primera versión](https://cristianencarnacion.github.io/ferroreport/designer/)
   ya está disponible. Arrastras los campos de tus datos a las bandas, agregas textos, líneas,
-  formas e imágenes, les das estilo, ves el PDF mientras trabajas y guardas `.ferro` o `.jrxml`.
-  Lo próximo: grupos, gráficos, tablas, códigos de barras y subreportes, seleccionar varias
-  partes a la vez y guías de alineación. Mientras tanto Jaspersoft Studio sirve para las
+  formas, imágenes, códigos de barras y QR, les das estilo, agrupas las filas, seleccionas varias
+  partes y las alineas, ves el PDF mientras trabajas y guardas `.ferro` o `.jrxml`.
+  Lo próximo: totales por grupo, gráficos, tablas y subreportes, y guías de alineación. Mientras tanto Jaspersoft Studio sirve para las
   plantillas, y para `.ferro` la extensión de VS Code lo resalta y `render --watch` lo vuelve a
   renderizar cada vez que guardas.
 - **Texto de cualquier escritura, lo que falta:** el árabe y el hebreo ya van de derecha a
