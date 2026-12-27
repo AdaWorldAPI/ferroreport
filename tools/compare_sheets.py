@@ -16,9 +16,7 @@ Usage: tools/compare_sheets.py [--oracle PATH] [--only NAME[,NAME...]] [--out DI
 """
 
 import argparse
-import csv
 import difflib
-import io
 import os
 import re
 import shutil
@@ -37,87 +35,13 @@ PARTS = [SHEET, STYLES, "xl/workbook.xml"]
 # ---------------------------------------------------------------------------------------------
 # Known differences
 
-# The label JasperReports writes before the text of an item of an HTML list.
-LIST_LABEL = r" {4,}(?:\u2022|[0-9A-Za-z]+\.) "
-
-
-def csv_text(rows: list) -> str:
-    """The CSV of `rows`, quoted as both engines do."""
-    def field(f):
-        return '"' + f.replace('"', '""') + '"' if re.search('[,"\n]', f) else f
-    return "".join(",".join(map(field, row)) + "\n" for row in rows)
-
-
-def in_lists(part: str, change, a: str, b: str) -> tuple:
-    """`a` and `b` with `change` made to the texts that have an HTML list in either of them; any
-    other text, and everything else in the part, stays as it is."""
-    def listed(*texts):
-        return any(re.search("^" + LIST_LABEL, t, re.M) for t in texts)
-
-    if part == "csv":
-        ra, rb = (list(csv.reader(io.StringIO(x, newline=""))) for x in (a, b))
-        if csv_text(ra) != a or csv_text(rb) != b or [len(r) for r in ra] != [len(r) for r in rb]:
-            return a, b
-        for x, y in zip(ra, rb):
-            for i, (f, g) in enumerate(zip(x, y)):
-                if listed(f, g):
-                    x[i], y[i] = change(f), change(g)
-        return csv_text(ra), csv_text(rb)
-    if part != SHEET:
-        return a, b
-    # The runs of a text (their fonts and colors) with the texts of neighbors that look the same
-    # put together: JasperReports writes a run for each item of a list.
-    cell = re.compile(r'(<c r="(\w+)"[^>]*>)<is>(.*?)</is>(?=</c>)', re.S)
-
-    def joined(content):
-        runs = []
-        for look, text in re.findall(r'<r>\s*(<rPr>.*?</rPr>)?\s*<t [^>]*>(.*?)</t></r>', content, re.S):
-            if runs and runs[-1][0] == look:
-                runs[-1][1] += text
-            else:
-                runs.append([look, text])
-        return runs
-
-    ca, cb = ({ref: joined(content) for _, ref, content in cell.findall(x)} for x in (a, b))
-    lists = {ref for ref in ca.keys() & cb.keys() if listed(*("".join(t for _, t in c[ref]) for c in (ca, cb)))}
-
-    def rewrite(x, runs):
-        def sub(m):
-            if m.group(2) not in lists:
-                return m.group(0)
-            found = runs[m.group(2)]
-            found[0][1] = change(found[0][1])
-            return m.group(1) + "<is>" + "".join(f"<r>{look}<t>{text}</t></r>" for look, text in found) + "</is>"
-        return cell.sub(sub, x)
-
-    return rewrite(a, ca), rewrite(b, cb)
-
-
-def without_first_line(text: str) -> str:
-    return re.sub(r"\A\n(?=" + LIST_LABEL + ")", "", text)
-
-
-# Per fixture: the reason, and either what undoes the difference in a part of both exports
-# ("undo": name of the part, JasperReports', ferroreport's) or the change to the template
-# ferroreport is given ("template").
+# Per fixture: the reason, and the change to the template ferroreport is given ("template").
 KNOWN = {
     "57-hyphenation": {
         "reason": "JasperReports does not hyphenate, so its lines and rows are others; compared with "
                   "ferroreport.text.hyphenate off",
         "template": lambda jrxml: jrxml.replace('name="ferroreport.text.hyphenate" value="true"',
                                                 'name="ferroreport.text.hyphenate" value="false"'),
-    },
-    # StyledTextWriteContext.next() forgets that it is at the first run before
-    # JRStyledTextUtil.getIndentedBulletText() asks whether it is.
-    "63-paragraphs": {
-        "reason": "JasperReports puts an empty line before a text that starts with an HTML list, which its PDF "
-                  "does not have and its row has no room for; ferroreport does not",
-        "undo": lambda part, a, b: in_lists(part, without_first_line, a, b),
-    },
-    "96-html-empty-paragraphs": {
-        "reason": "the empty line of 63-paragraphs, and lists with line breaks or empty items in them, whose text "
-                  "still differs (#276): the texts with a list are not compared",
-        "undo": lambda part, a, b: in_lists(part, lambda _: "a list", a, b),
     },
 }
 
@@ -258,10 +182,6 @@ def compare(fx: Path, args) -> tuple:
         template = template / "report.jrxml"
 
     def check(name: str, a: str, b: str, describe=lambda: []) -> None:
-        nonlocal needed
-        if "undo" in known and a != b:
-            needed = True
-            a, b = known["undo"](name, a, b)
         if a != b:
             notes.append(f"{name}:")
             notes.extend("  " + n for n in [*describe(), *around(a, b)])
