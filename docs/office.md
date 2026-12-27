@@ -24,7 +24,8 @@ these. The names are constants of `ferroreport::office`.
 | `ferroreport.export.docx.list` | text | DOCX (flowing) | Each line is a list item: `bullet` or `number` |
 | `net.sf.jasperreports.export.accessibility.tag` | text | DOCX, PPTX | `h1` to `h6`: Word's *Heading 1* to *6* (outline levels in the paged layout); the first `h1` of a slide is its title; `th` marks a table's heading row |
 | `ferroreport.export.pptx.notes` | text | PPTX | `true`: the text goes to the speaker notes of its slide |
-| `ferroreport.export.pptx.tables` | report | PPTX | `true`: two or more rows of texts with the same columns are a native table (`a:tbl`) |
+| `ferroreport.export.pptx.tables` | report | PPTX | `true`: table components, crosstabs and rows of texts that look like a table are native tables (`a:tbl`), with merged cells ([below](#native-powerpoint-tables)) |
+| `ferroreport.export.pptx.table` | band, frame, table, list, crosstab, text | PPTX | `true`: it is a native table, or a row of one; `false`: it is in none (from 1.12.0) |
 | `ferroreport.export.pptx.theme.dk1` ... `.folHlink` | report | PPTX | The twelve colors of the slide master's theme (`#RRGGBB`) |
 | `ferroreport.export.pptx.theme.font.major`, `.font.minor` | report | PPTX | The theme's title and body fonts |
 | `ferroreport.export.pptx.theme.name`, `.background` | report | PPTX | The theme's name and the master's background color |
@@ -37,6 +38,42 @@ these. The names are constants of `ferroreport::office`.
 | `net.sf.jasperreports.export.xls.pattern` | text | XLSX | The cell's Excel number format |
 | `net.sf.jasperreports.export.xls.detect.cell.type` | report | XLSX, ODS | Numbers as numbers, with their pattern as a number format (`¤` is the currency of the report's locale: `"RD$"#,##0.00` in `es_DO`) |
 | `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content; the parameter wins |
+
+### Native PowerPoint tables
+
+With `ferroreport.export.pptx.tables="true"` on the report, these are native tables:
+
+- Table components, crosstabs and frames tagged `table`, with their column and row headings.
+- Two or more rows of texts with the same columns, no more than a row and a half apart, when they
+  look like a table: a first row in bold or tagged `th`, cells with borders or a background, a
+  column of figures, three rows of three or more columns, or five rows of two. The rows of
+  headings right above them and of totals right below them or between them are in the table when
+  their edges are its columns'.
+
+Texts that are only aligned stay text boxes: labels that end in a colon and their values,
+bullets or numbers and their texts, two addresses side by side.
+
+`ferroreport.export.pptx.table` says it instead, with or without the report's property:
+
+| On | `true` | `false` |
+|---|---|---|
+| A frame, table component, list or crosstab | All of it is one table | It is not a table |
+| A band | Its elements are rows of a table, one with the marked bands that follow it | None of its texts are in a table |
+| A text | It is in a table, with the marked texts next to it | It is not in a table: in a frame that is one, it is drawn over it |
+
+An element's own value wins over its band's. On a `<subreport>` it is left out with a warning: put
+it on the bands of the subreport's own template. For example, a table of two bands:
+
+```xml
+<columnHeader><band height="20"><property name="ferroreport.export.pptx.table" value="true"/> ... </band></columnHeader>
+<detail><band height="18"><property name="ferroreport.export.pptx.table" value="true"/> ... </band></detail>
+```
+
+The columns and rows are cut at the edges of the cells, those up to 3 points apart being one. A cell
+that takes several is merged (`gridSpan`, `rowSpan`), and each text keeps its place with its
+cell's margins. Pictures, charts and lines inside a frame that is a table are drawn over it;
+PowerPoint has no upside-down cells, so upside-down texts are too. A link in a table is on its
+text, which PowerPoint underlines. PowerPoint makes a row taller when its text does not fit.
 
 A flowing Word document is filled as one page (as with `isIgnorePagination`) and paginated by
 Word on the report's page size. Pass `IS_IGNORE_PAGINATION: false` to keep the report's pages;

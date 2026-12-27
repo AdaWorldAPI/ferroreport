@@ -21,6 +21,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod table_tests;
+mod tables;
+
 pub(crate) const MIMETYPE: &str = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 /// Pixels per point of the pictures drawn for charts and barcodes.
@@ -301,41 +305,30 @@ impl<W: std::io::Write> PptxStream<W> {
         self.has_title = false;
         self.rels = SlideRels::default();
         self.taken.clear();
-        // Texts for the notes, then the rows of texts that are tables, are not drawn as boxes.
+        // Texts for the notes, then those of the tables, are not drawn as boxes.
         let mut texts = Vec::new();
         page_texts(&nodes, &mut texts);
-        let mut shown = Vec::new();
         for t in texts {
             if t.hints.as_ref().is_some_and(|h| h.notes) {
-                self.taken.insert(t as *const CellInfo as usize);
+                self.taken.insert(tables::text_key(t));
                 self.rels.notes.extend(t.text.split('\n').map(|l| l.trim_end_matches('\r').to_string()));
-            } else {
-                shown.push(t);
             }
         }
-        let tables: Vec<crate::office::TableRun<'_>> = if self.office.pptx_tables {
-            crate::office::blocks(crate::office::lines(shown))
-                .into_iter()
-                .filter_map(|b| match b {
-                    crate::office::Block::Table(t) => Some(t),
-                    crate::office::Block::Line(_) => None,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for table in &tables {
-            for row in &table.rows {
-                self.taken.extend(row.cells.iter().map(|c| *c as *const CellInfo as usize));
-            }
-        }
+        let found = tables::find(&nodes, items, self.office.pptx_tables);
+        self.taken.extend(&found.taken);
         let mut out = std::mem::take(&mut self.buf);
         out.clear();
         out.push_str(SLIDE_HEAD);
         out.push_str(TREE_HEAD);
         self.nodes(&mut out, &nodes, fonts);
-        for table in &tables {
+        for table in &found.tables {
             self.table(&mut out, table);
+            for node in &table.over {
+                if let What::Text(t) = &node.what {
+                    self.taken.remove(&tables::text_key(t));
+                }
+                self.nodes(&mut out, std::slice::from_ref(*node), fonts);
+            }
         }
         out.push_str("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>\n");
         self.buf = out;
@@ -345,6 +338,8 @@ impl<W: std::io::Write> PptxStream<W> {
         for node in nodes {
             match &node.what {
                 What::Text(t) => self.text(out, node, t),
+                // A table is drawn in its place.
+                What::Shape(e, ..) if self.taken.contains(&tables::frame_key(e)) => {}
                 What::Shape(e, children, drawn) => {
                     let click = self.click(node);
                     let alt = ooxml::alt_of(e, drawn);
@@ -615,72 +610,107 @@ impl<W: std::io::Write> PptxStream<W> {
         out.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
     }
 
-    /// A native table of rows of texts.
-    fn table(&mut self, out: &mut String, table: &crate::office::TableRun<'_>) {
-        let widths = crate::office::column_widths(&table.columns);
-        let heights: Vec<f32> = table
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| match table.rows.get(i + 1) {
-                Some(next) => (next.top - row.top).max(row.bottom - row.top).max(1.0),
-                None => (row.bottom - row.top).max(1.0),
-            })
-            .collect();
-        let (x, y) = (table.columns[0].0, table.rows[0].top);
+    /// A native table: its grid, and the cells that take several of its columns or rows merged.
+    fn table(&mut self, out: &mut String, table: &tables::Table<'_>) {
+        let cuts = |c: &[f32]| c.iter().map(|v| emu(*v)).collect::<Vec<i64>>();
+        let (xs, ys) = (cuts(&table.xs), cuts(&table.ys));
         let id = self.id();
         let _ = write!(
             out,
-            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"{TABLE_URI}\"><a:tbl><a:tblPr/><a:tblGrid>",
-            emu(x),
-            emu(y),
-            widths.iter().map(|w| emu(*w)).sum::<i64>(),
-            heights.iter().map(|h| emu(*h)).sum::<i64>()
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"{TABLE_URI}\"><a:tbl><a:tblPr{}{}/><a:tblGrid>",
+            xs[0],
+            ys[0],
+            xs[xs.len() - 1] - xs[0],
+            ys[ys.len() - 1] - ys[0],
+            if table.header_row { " firstRow=\"1\"" } else { "" },
+            if table.header_column { " firstCol=\"1\"" } else { "" },
         );
-        for w in &widths {
-            let _ = write!(out, "<a:gridCol w=\"{}\"/>", emu(*w));
+        for w in xs.windows(2) {
+            let _ = write!(out, "<a:gridCol w=\"{}\"/>", w[1] - w[0]);
         }
         out.push_str("</a:tblGrid>");
-        for (row, h) in table.rows.iter().zip(&heights) {
-            let _ = write!(out, "<a:tr h=\"{}\">", emu(*h));
-            for t in &row.cells {
-                out.push_str("<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>");
-                let spacing = self.spacing.get(&(*t as *const CellInfo as usize)).copied();
-                paragraphs(out, t, spacing);
-                let p = t.boxed.padding;
-                let anchor = match t.valign {
-                    VAlign::Top => "t",
-                    VAlign::Middle => "ctr",
-                    VAlign::Bottom => "b",
-                };
-                let _ = write!(
-                    out,
-                    "</a:txBody><a:tcPr marL=\"{}\" marR=\"{}\" marT=\"{}\" marB=\"{}\" anchor=\"{anchor}\">",
-                    emu(p.left),
-                    emu(p.right),
-                    emu(p.top),
-                    emu(p.bottom)
-                );
-                for (tag, pen) in
-                    [("a:lnL", &t.boxed.left), ("a:lnR", &t.boxed.right), ("a:lnT", &t.boxed.top), ("a:lnB", &t.boxed.bottom)]
-                {
-                    cell_line(out, tag, pen);
-                }
-                match t.back {
-                    Some(c) => {
-                        let _ = write!(out, "<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>", hex(c));
-                    }
-                    None => out.push_str("<a:noFill/>"),
-                }
-                out.push_str("</a:tcPr></a:tc>");
+        for (row, h) in ys.windows(2).enumerate() {
+            let _ = write!(out, "<a:tr h=\"{}\">", h[1] - h[0]);
+            for col in 0..table.columns() {
+                self.table_cell(out, table, row, col);
             }
             out.push_str("</a:tr>");
         }
         out.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     }
 
+    fn table_cell(&mut self, out: &mut String, table: &tables::Table<'_>, row: usize, col: usize) {
+        let leaf = table.leaf(row, col);
+        // How far this cell is from the first of those merged with it.
+        let (down, along) = leaf.map_or((0, 0), |l| (row - l.row, col - l.col));
+        let (rows, cols) = leaf.map_or((1, 1), |l| (l.rows, l.cols));
+        out.push_str("<a:tc");
+        if down == 0 && rows > 1 {
+            let _ = write!(out, " rowSpan=\"{rows}\"");
+        }
+        if along == 0 && cols > 1 {
+            let _ = write!(out, " gridSpan=\"{cols}\"");
+        }
+        if along > 0 {
+            out.push_str(" hMerge=\"1\"");
+        }
+        if down > 0 {
+            out.push_str(" vMerge=\"1\"");
+        }
+        out.push_str("><a:txBody><a:bodyPr/><a:lstStyle/>");
+        let first = down == 0 && along == 0;
+        let mut margins = [0.0; 4];
+        let mut place = String::new();
+        match leaf.filter(|_| first).and_then(|l| Some((l, l.text?))) {
+            Some((leaf, (node, t))) => {
+                let click = self.click(node).map(|c| text_link(&c));
+                paragraphs(out, t, self.spacing.get(&tables::text_key(t)).copied(), click.as_deref());
+                margins = table.insets(leaf, t);
+                place.push_str(match t.rotation {
+                    Rotation::Left => " vert=\"vert270\"",
+                    Rotation::Right => " vert=\"vert\"",
+                    Rotation::None | Rotation::UpsideDown => "",
+                });
+                place.push_str(match t.valign {
+                    VAlign::Top => " anchor=\"t\"",
+                    VAlign::Middle => " anchor=\"ctr\"",
+                    VAlign::Bottom => " anchor=\"b\"",
+                });
+            }
+            // As small as a text can be: an empty cell must not make its row taller.
+            None => out.push_str("<a:p><a:endParaRPr sz=\"100\" dirty=\"0\"/></a:p>"),
+        }
+        let [left, top, right, bottom] = margins.map(emu);
+        let _ = write!(out, "</a:txBody><a:tcPr marL=\"{left}\" marR=\"{right}\" marT=\"{top}\" marB=\"{bottom}\"{place}>");
+        // The first of some merged cells has the borders around them all; the others, those
+        // on their own sides.
+        let (span_rows, span_cols) = if first { (rows, cols) } else { (1, 1) };
+        let [mut above, mut before, mut below, mut after] = table.borders(row, col, span_rows, span_cols);
+        if !first {
+            let inside = |pen: &mut Pen, is: bool| {
+                if is {
+                    *pen = grid::NO_PEN;
+                }
+            };
+            inside(&mut above, down > 0);
+            inside(&mut before, along > 0);
+            inside(&mut below, down + 1 < rows);
+            inside(&mut after, along + 1 < cols);
+        }
+        for (tag, pen) in [("a:lnL", before), ("a:lnR", after), ("a:lnT", above), ("a:lnB", below)] {
+            cell_line(out, tag, &pen);
+        }
+        match table.fill(row, col) {
+            Some(c) => {
+                let _ = write!(out, "<a:solidFill><a:srgbClr val=\"{}\"/></a:solidFill>", hex(c));
+            }
+            None => out.push_str("<a:noFill/>"),
+        }
+        out.push_str("</a:tcPr></a:tc>");
+    }
+
     fn text(&mut self, out: &mut String, node: &Node<'_>, t: &CellInfo) {
-        if self.taken.contains(&(t as *const CellInfo as usize)) {
+        if self.taken.contains(&tables::text_key(t)) {
             return;
         }
         let click = self.click(node);
@@ -725,8 +755,8 @@ impl<W: std::io::Write> PptxStream<W> {
             emu(rt),
             emu(b)
         );
-        let spacing = self.spacing.get(&(t as *const CellInfo as usize)).copied();
-        paragraphs(out, t, spacing);
+        let spacing = self.spacing.get(&tables::text_key(t)).copied();
+        paragraphs(out, t, spacing, None);
         out.push_str("</p:txBody></p:sp>");
         self.borders(out, area, &t.boxed);
     }
@@ -852,8 +882,19 @@ fn line_spacing(item: &PrintItem) -> Option<u32> {
     }
 }
 
+/// The link of an element (`<a:hlinkClick .../>`) for its text, in the text's own color instead
+/// of the theme's color of links.
+fn text_link(click: &str) -> String {
+    const OWN_COLOR: &str = "><a:extLst><a:ext uri=\"{A12FA001-AC4F-418D-AE19-62706E023703}\"><ahyp:hlinkClr xmlns:ahyp=\"http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor\" val=\"tx\"/></a:ext></a:extLst></a:hlinkClick>";
+    match click.strip_suffix("/>") {
+        Some(c) => format!("{c}{OWN_COLOR}"),
+        None => click.to_string(),
+    }
+}
+
 /// The paragraphs of a text: one per line of its text, each with the runs of its styles.
-fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<u32>) {
+/// `link`: where the text leads, when its shape has no link of its own (in a table).
+fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<u32>, link: Option<&str>) {
     let rtl = crate::shape::is_rtl(&t.text);
     let algn = match t.halign {
         HAlign::Left => "l",
@@ -888,7 +929,7 @@ fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<u32>) {
             let line = line.trim_end_matches('\r');
             if !line.is_empty() {
                 out.push_str("<a:r>");
-                run_props(out, style, "a:rPr");
+                run_props(out, style, "a:rPr", link);
                 let _ = write!(out, "<a:t>{}</a:t></a:r>", escape(line));
             }
         }
@@ -898,11 +939,11 @@ fn paragraphs(out: &mut String, t: &CellInfo, spacing: Option<u32>) {
 }
 
 fn end_paragraph(out: &mut String, style: &crate::rich::RunStyle) {
-    run_props(out, style, "a:endParaRPr");
+    run_props(out, style, "a:endParaRPr", None);
     out.push_str("</a:p>");
 }
 
-fn run_props(out: &mut String, style: &crate::rich::RunStyle, tag: &str) {
+fn run_props(out: &mut String, style: &crate::rich::RunStyle, tag: &str, link: Option<&str>) {
     let font = &style.font;
     let size = ((font.size * 100.0).round() as i64).clamp(100, 400_000);
     let _ = write!(out, "<{tag} sz=\"{size}\" b=\"{}\" i=\"{}\"", font.bold as u8, font.italic as u8);
@@ -922,7 +963,11 @@ fn run_props(out: &mut String, style: &crate::rich::RunStyle, tag: &str) {
         let _ = write!(out, "<a:highlight><a:srgbClr val=\"{}\"/></a:highlight>", hex(b));
     }
     let name = escape(&font.name);
-    let _ = write!(out, "<a:latin typeface=\"{name}\"/><a:ea typeface=\"{name}\"/><a:cs typeface=\"{name}\"/></{tag}>");
+    let _ = write!(
+        out,
+        "<a:latin typeface=\"{name}\"/><a:ea typeface=\"{name}\"/><a:cs typeface=\"{name}\"/>{}</{tag}>",
+        link.unwrap_or("")
+    );
 }
 
 /// The texts of a page, those in frames included.

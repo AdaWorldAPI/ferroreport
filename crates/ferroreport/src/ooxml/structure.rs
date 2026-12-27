@@ -148,6 +148,22 @@ const ORDERS: &[(&str, &[&str])] = &[
     ("a:tc", &["a:txBody", "a:tcPr"]),
     ("a:tcPr", &["a:lnL", "a:lnR", "a:lnT", "a:lnB", "a:lnTlToBr", "a:lnBlToTr", "a:cell3D", "a:noFill", "a:solidFill"]),
     (
+        "a:rPr",
+        &[
+            "a:ln",
+            "a:noFill",
+            "a:solidFill",
+            "a:highlight",
+            "a:latin",
+            "a:ea",
+            "a:cs",
+            "a:sym",
+            "a:hlinkClick",
+            "a:rtl",
+            "a:extLst",
+        ],
+    ),
+    (
         "a:clrScheme",
         &[
             "a:dk1",
@@ -471,6 +487,7 @@ pub(crate) fn validate(bytes: &[u8]) -> Vec<String> {
                     }
                 }
                 check_order(&tree, name, &mut errors);
+                check_tables(&tree, name, &mut errors);
                 trees.insert(name.clone(), tree);
             }
         }
@@ -513,6 +530,44 @@ pub(crate) fn validate(bytes: &[u8]) -> Vec<String> {
     errors
 }
 
+/// The `<a:tbl>`s of a slide whose grid does not add up: a row without a cell per column, a
+/// cell that takes columns or rows the table does not have, or cells it takes that do not say so.
+fn check_tables(node: &crate::xml::Node, path: &str, errors: &mut Vec<String>) {
+    if node.name == "a:tbl" {
+        let columns = node.child("a:tblGrid").map_or(0, |g| g.children.len());
+        let rows: Vec<Vec<&crate::xml::Node>> = node.children_named("a:tr").map(|r| r.children_named("a:tc").collect()).collect();
+        let span = |c: &crate::xml::Node, name: &str| c.attr(name).map_or(1, |v| v.parse::<usize>().unwrap_or(0));
+        let merged = |c: &crate::xml::Node| (c.attr("vMerge").is_some(), c.attr("hMerge").is_some());
+        let mut expected = vec![vec![(false, false); columns]; rows.len()];
+        for (r, row) in rows.iter().enumerate() {
+            if row.len() != columns {
+                errors.push(format!("{path}: row {r} of a table of {columns} columns has {} cells", row.len()));
+                return;
+            }
+            for (c, cell) in row.iter().enumerate().filter(|(_, cell)| merged(cell) == (false, false)) {
+                let (down, along) = (span(cell, "rowSpan"), span(cell, "gridSpan"));
+                if down == 0 || along == 0 || r + down > rows.len() || c + along > columns {
+                    errors.push(format!("{path}: the cell at {r}, {c} spans {down} rows and {along} columns"));
+                    return;
+                }
+                for (i, j) in (0..down).flat_map(|i| (0..along).map(move |j| (i, j))).filter(|ij| *ij != (0, 0)) {
+                    expected[r + i][c + j] = (i > 0, j > 0);
+                }
+            }
+        }
+        for (r, row) in rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                if merged(cell) != expected[r][c] {
+                    errors.push(format!("{path}: the cell at {r}, {c} is merged with none, or does not say it is"));
+                }
+            }
+        }
+    }
+    for child in &node.children {
+        check_tables(child, path, errors);
+    }
+}
+
 fn fixture(name: &str) -> (String, serde_json::Value, std::path::PathBuf) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
     let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
@@ -542,6 +597,36 @@ fn fixtures_make_sound_packages() {
             let errors = validate(&bytes);
             assert!(errors.is_empty(), "{name} {format:?} flow={flow}: {errors:#?}");
         }
+    }
+}
+
+/// Every table, list and crosstab of the fixtures is a sound native table in PowerPoint too.
+#[test]
+fn fixtures_make_sound_native_tables() {
+    for (name, tables) in [
+        ("01-employee-list", true),
+        ("02-invoice", true),
+        ("03-grouped-sales", true),
+        ("27-table", true),
+        ("28-table-groups", true),
+        ("29-list", false),
+        ("30-crosstab", true),
+        ("31-crosstab-pages", true),
+        ("46-links", true),
+        ("65-bank-statement", true),
+        ("69-table-box", true),
+        ("70-table-footer-totals", true),
+    ] {
+        let (template, rows, dir) = fixture(name);
+        let params =
+            std::fs::read_to_string(dir.join("params.json")).map(|t| serde_json::from_str(&t).unwrap()).unwrap_or(json!({}));
+        let at = template.find("<jasperReport").and_then(|i| Some(i + template[i..].find('>')? + 1)).unwrap();
+        let template =
+            format!("{}<property name=\"{}\" value=\"true\"/>{}", &template[..at], crate::office::PPTX_TABLES, &template[at..]);
+        let bytes = Renderer::new().resource_dir(&dir).render_json_as(&template, &rows, &params, Format::Pptx).unwrap();
+        let errors = validate(&bytes);
+        assert!(errors.is_empty(), "{name}: {errors:#?}");
+        assert_eq!(parts_of(&bytes).values().any(|p| p.contains("<a:tbl>")), tables, "{name}");
     }
 }
 

@@ -26,6 +26,11 @@ pub const DOCX_LIST: &str = "ferroreport.export.docx.list";
 pub const PPTX_NOTES: &str = "ferroreport.export.pptx.notes";
 /// Report property: rows of texts laid out as a table are written as native PowerPoint tables.
 pub const PPTX_TABLES: &str = "ferroreport.export.pptx.tables";
+/// Element or band property: whether it is a native PowerPoint table, whatever the report's
+/// [`PPTX_TABLES`] says. `true` on a frame (or a table, list or crosstab): it is one table; on
+/// a text or a band: it is a row, or a part of one, of a table with those next to it. `false`:
+/// its texts are never in a table.
+pub const PPTX_TABLE: &str = "ferroreport.export.pptx.table";
 /// Report properties of the slide master's theme: `<prefix>dk1` ... `<prefix>folHlink` (colors),
 /// `<prefix>font.major`, `<prefix>font.minor`, `<prefix>name` and `<prefix>background`.
 pub const PPTX_THEME_PREFIX: &str = "ferroreport.export.pptx.theme.";
@@ -54,6 +59,7 @@ pub const XLS_DETECT_CELL_TYPE: &str = "net.sf.jasperreports.export.xls.detect.c
 pub(crate) const ELEMENT_PROPERTIES: &[&str] = &[
     DOCX_LIST,
     PPTX_NOTES,
+    PPTX_TABLE,
     XLS_FORMULA,
     XLS_AUTO_FILTER,
     XLS_FREEZE_ROW_EDGE,
@@ -311,6 +317,103 @@ impl CellHints {
             _ => return false,
         }
         true
+    }
+}
+
+/// What a template says of an element with [`PPTX_TABLE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableMark {
+    /// It is a table.
+    Whole,
+    /// It is in a table, with the marked elements next to it.
+    Part,
+    /// It is not in a table.
+    No,
+}
+
+/// How a [`TableMark`] travels, since [`ElementHints`], [`CellHints`] and `Element` have no
+/// place for it in 1.x. In the template, an element's `hints.formula` is an [`Expr::Method`] with
+/// this name, whose target is an [`Expr::Lit`] with the mark and whose one argument, if it has
+/// one, is its formula. On a printed page, it is the `tooltip` of a [`LinkInfo`] that leads
+/// nowhere (so nothing else sees it), before its text or first in its frame.
+///
+/// [`LinkInfo`]: crate::print::LinkInfo
+const TABLE_MARK: &str = "\u{0}PptxTable";
+
+impl TableMark {
+    const NAMES: [(TableMark, &'static str); 3] = [
+        (TableMark::Whole, "\u{0}PptxTable=whole"),
+        (TableMark::Part, "\u{0}PptxTable=part"),
+        (TableMark::No, "\u{0}PptxTable=no"),
+    ];
+
+    fn name(self) -> &'static str {
+        Self::NAMES.iter().find(|(m, _)| *m == self).map_or("", |(_, n)| n)
+    }
+
+    fn from_name(name: &str) -> Option<TableMark> {
+        Self::NAMES.iter().find(|(_, n)| *n == name).map(|(m, _)| *m)
+    }
+
+    /// The value of the property: on something that is a table by itself (`whole`), or a part of
+    /// one.
+    pub(crate) fn parse(value: &str, whole: bool) -> Option<TableMark> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "true" if whole => Some(TableMark::Whole),
+            "true" => Some(TableMark::Part),
+            "false" => Some(TableMark::No),
+            _ => None,
+        }
+    }
+
+    /// The item that says it of what is printed in a box.
+    pub(crate) fn item(self, x: f32, y: f32, w: f32, h: f32) -> crate::print::PrintItem {
+        crate::print::PrintItem::Link(std::sync::Arc::new(crate::print::LinkInfo {
+            x,
+            y,
+            w,
+            h,
+            target: None,
+            tooltip: Some(self.name().to_string()),
+            anchor: None,
+            bookmark: 0,
+        }))
+    }
+}
+
+/// The mark a link of a page is, when it is no link.
+pub(crate) fn table_mark(link: &crate::print::LinkInfo) -> Option<TableMark> {
+    TableMark::from_name(link.tooltip.as_deref()?).filter(|_| link.target.is_none())
+}
+
+impl ElementHints {
+    /// The formula of the element, without its [`TableMark`].
+    pub(crate) fn formula(&self) -> Option<&Expr> {
+        match &self.formula {
+            Some(Expr::Method { name, args, .. }) if &**name == TABLE_MARK => args.first(),
+            f => f.as_ref(),
+        }
+    }
+
+    pub(crate) fn table_mark(&self) -> Option<TableMark> {
+        match &self.formula {
+            Some(Expr::Method { name, target, .. }) if &**name == TABLE_MARK => match &**target {
+                Expr::Lit(crate::value::Value::Str(s)) => TableMark::from_name(s),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_table_mark(&mut self, mark: TableMark) {
+        let formula = self.formula().cloned();
+        self.formula = Some(Expr::Method {
+            target: Box::new(Expr::Lit(crate::value::Value::str(mark.name()))),
+            name: TABLE_MARK.into(),
+            args: formula.into_iter().collect(),
+            safe: false,
+            property: false,
+        });
     }
 }
 

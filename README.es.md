@@ -440,8 +440,11 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   códigos de barras como imágenes. Los bordes distintos en cada lado se dibujan como líneas y
   los enlaces a una página o un ancla del reporte saltan a su diapositiva (el exportador de
   Jasper deja ambos fuera). Con `ferroreport.export.pptx.notes="true"` un texto va a las notas
-  del orador de su diapositiva; con `ferroreport.export.pptx.tables="true"` en el reporte, las
-  filas de textos con las mismas columnas son tablas nativas de PowerPoint; y
+  del orador de su diapositiva; con `ferroreport.export.pptx.tables="true"` en el reporte, los
+  componentes de tabla, los crosstabs y las filas de textos que forman una tabla son tablas
+  nativas de PowerPoint, con celdas combinadas donde un encabezado o un total abarca varias
+  columnas o filas; `ferroreport.export.pptx.table` (`"true"` o `"false"`) en una banda, un frame,
+  una tabla o un texto dice si es o no una tabla, sin depender de la detección; y
   `ferroreport.export.pptx.theme.*` (colores `dk1` ... `accent6`, `font.major`, `font.minor`,
   `name`, `background`) da el tema de la diapositiva maestra. Aún no: las propiedades
   `net.sf.jasperreports.export.pptx.*` de JasperReports.

@@ -927,7 +927,7 @@ fn hinted(
 ) -> Result<PrintItem> {
     let Some(hints) = hints else { return Ok(item) };
     let mut cell = hints.fixed.clone();
-    if let Some(e) = &hints.formula {
+    if let Some(e) = hints.formula() {
         cell.formula = match eval(e, scope, env)? {
             Value::Null => None,
             v => crate::office::formula(&v.to_java_string()),
@@ -1578,8 +1578,13 @@ fn open_mark(out: &mut Vec<Laid>, el: &Element, shape: Shape, boxed: Option<BoxS
         // A table is what its element says it is, whatever its content.
         tag: el.tag.or(matches!(el.kind, ElementKind::Table(_)).then_some(Tag::Table)),
     };
+    let frame = matches!(info.shape, Shape::Frame);
     out.push(Laid { item: PrintItem::Element(Arc::new(info)), deferred: None });
-    out.len() - 1
+    let mark = out.len() - 1;
+    if let Some(table) = el.hints.as_ref().filter(|_| frame).and_then(|h| h.table_mark()) {
+        out.push(Laid { item: table.item(x, y, w, h), deferred: None });
+    }
+    mark
 }
 
 /// Where an element's link leads, the anchor it is and its bookmark, evaluated now.
@@ -2656,6 +2661,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             if el.print_when_detail_overflows && rest.len() == continued {
                 reprint.push(freeze(el, m.text.clone()));
             }
+        }
+        if let Some(table) = el.hints.as_ref().filter(|_| matches!(el.kind, ElementKind::Text(_))).and_then(|h| h.table_mark()) {
+            out.items.push(Laid { item: table.item(x, y, w, h), deferred: None });
         }
         if let Some(link) = &el.link {
             if let Some(info) = link_info(le, link, x, y, w, h)? {
