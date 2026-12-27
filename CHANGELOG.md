@@ -33,7 +33,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   with JasperReports.
 - A PDF417 barcode with `minColumns="0"` no longer stops the render with a panic.
 - Rust: `XlsxColumns::for_pages(height)` finds frozen panes on every page for code that makes the two
-  passes itself; `pagination::UNPAGED_HEIGHT` is deprecated and unused.
+  passes itself; `pagination::UNPAGED_HEIGHT` is no longer a limit, nor used.
 
 ## 1.11.0
 

@@ -20,8 +20,7 @@ use crate::value::Value;
 use std::collections::HashMap;
 
 /// The height (points) of the page reports that ignore pagination were filled on up to 1.11.0,
-/// which split longer ones into pages. They have no limit now.
-#[deprecated(since = "1.12.0", note = "reports that ignore pagination have no height limit any more")]
+/// which split longer ones into pages. They have no limit now, and nothing uses it.
 pub const UNPAGED_HEIGHT: f32 = 8_000_000.0;
 
 /// How tall (points) a strip of the page is at least, when more follows: hundreds of rows, with
