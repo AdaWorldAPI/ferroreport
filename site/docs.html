@@ -131,10 +131,11 @@ curl -X POST localhost:8080/render/invoice -H 'Content-Type: application/json' \
       <table>
         <tr><th>Field class</th><th>JSON you send</th></tr>
         <tr><td><code>String</code></td><td>A string (other values are written as text)</td></tr>
-        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>A number, or a numeric string</td></tr>
-        <tr><td><code>BigDecimal</code></td><td>A number or a string. Use a string such as <code>"185.00"</code> to keep the exact digits</td></tr>
+        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>A number, or a numeric string. A <code>Long</code> keeps its 19 digits. A whole number too large for the class is narrowed as Java does when it comes as a number (as JasperReports reads JSON), and is an error when it comes as a string</td></tr>
+        <tr><td><code>BigDecimal</code>, <code>BigInteger</code></td><td>A number or a string. Use a string such as <code>"185.00"</code> to keep the exact digits: a JSON number with a fraction keeps 17 at most, and a whole one is safe up to 19. They hold 28 digits: a longer fraction is rounded, a longer whole part is an error</td></tr>
         <tr><td><code>Boolean</code></td><td><code>true</code> / <code>false</code>, or <code>"true"</code></td></tr>
-        <tr><td><code>Date</code>, <code>Timestamp</code>, <code>Time</code></td><td>ISO-8601 text (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, with or without offset) or epoch milliseconds</td></tr>
+        <tr><td><code>Date</code>, <code>Timestamp</code></td><td>ISO-8601 text (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, with or without seconds, fractions and offset; the date and time print as they are written) or epoch milliseconds</td></tr>
+        <tr><td><code>Time</code></td><td><code>"10:30"</code> or <code>"10:30:00"</code>, or anything a <code>Date</code> takes</td></tr>
         <tr><td><code>byte[]</code> (images)</td><td>Base64 text or a <code>data:</code> URI</td></tr>
         <tr><td><code>List</code>, <code>Collection</code></td><td>A nested array, usually the rows of a subreport</td></tr>
       </table>
@@ -373,7 +374,7 @@ ferroreport serve [options]</pre>
       <h3>render</h3>
       <table>
         <tr><th>Option</th><th>Meaning</th></tr>
-        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Rows: a JSON array of objects, or one object per line. <code>-</code> reads them from standard input. Omit for reports without data. The file is read as the report needs it, so it can be larger than memory</td></tr>
+        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Rows: a JSON array of objects, or one object per line. <code>-</code> reads them from standard input. An empty input is no rows. Omit for reports without data. The file is read as the report needs it, so it can be larger than memory</td></tr>
         <tr><td><code>-p, --params &lt;file.json&gt;</code></td><td>Parameter values</td></tr>
         <tr><td><code>-o, --output &lt;file&gt;</code></td><td>Output file (default: the template name with <code>.pdf</code>). The extension picks the format: <code>.pdf</code>, <code>.xlsx</code>, <code>.docx</code>, <code>.pptx</code>, <code>.ods</code>, <code>.odt</code>, <code>.csv</code> or <code>.html</code>. <code>-</code> writes to standard output</td></tr>
         <tr><td class="long"><code>-f, --format &lt;pdf|xlsx|docx|pptx|ods|odt|csv|html&gt;</code></td><td>Output format, when the file name does not say it (for example with <code>-o -</code>)</td></tr>
@@ -889,7 +890,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         <li>Where two elements overlap, the one on top wins, as in Jasper; the other is left out.</li>
         <li>Values are written as the text you see in the PDF (<code>3,885.00</code>), like Jasper. With <code>--xlsx-numbers</code> on the
           command line, or <code>XlsxOptions { detect_cell_type: true }</code> in Rust, numbers are written as numbers with their format
-          pattern, so the spreadsheet can add them up.</li>
+          pattern, so the spreadsheet can add them up. Excel keeps 15 digits of a number: leave longer identifiers as text.</li>
       </ul>
       <h3>CSV</h3>
       <p>Only texts are exported. Every line of a page where a text starts becomes a row, and every column where a text starts on that page

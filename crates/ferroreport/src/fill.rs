@@ -54,14 +54,40 @@ struct VarState {
 fn add_values(a: &Value, b: &Value, class: JavaType) -> Value {
     match class {
         JavaType::Integer | JavaType::Short | JavaType::Byte => {
-            Value::Int((a.as_i64().unwrap_or(0) as i32).wrapping_add(b.as_i64().unwrap_or(0) as i32))
+            class.coerce(Value::Int(a.java_int().unwrap_or(0).wrapping_add(b.java_int().unwrap_or(0))))
         }
-        JavaType::Long | JavaType::BigInteger => Value::Long(a.as_i64().unwrap_or(0).wrapping_add(b.as_i64().unwrap_or(0))),
+        JavaType::Long => Value::Long(a.as_i64().unwrap_or(0).wrapping_add(b.as_i64().unwrap_or(0))),
+        // A BigInteger does not wrap.
+        JavaType::BigInteger => {
+            let sum = a.big_int().unwrap_or(0) + b.big_int().unwrap_or(0);
+            Value::from_big_int(sum).unwrap_or(Value::Decimal(if sum < 0 {
+                rust_decimal::Decimal::MIN
+            } else {
+                rust_decimal::Decimal::MAX
+            }))
+        }
         JavaType::Float => Value::Float(a.as_f64().unwrap_or(0.0) as f32 + b.as_f64().unwrap_or(0.0) as f32),
         JavaType::BigDecimal => {
             Value::Decimal(a.as_decimal().unwrap_or_default().saturating_add(b.as_decimal().unwrap_or_default()))
         }
         _ => Value::Double(a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)),
+    }
+}
+
+/// The average of `count` values that add up to `sum`, in the variable's class: whole numbers
+/// divide as such (`JRLongAverageIncrementer`), so the digits of a large sum are not lost.
+fn average(sum: &Value, count: i64, class: JavaType) -> Value {
+    match class {
+        JavaType::BigDecimal => {
+            crate::value::jasper_divide(sum.as_decimal().unwrap_or_default(), rust_decimal::Decimal::from(count))
+                .map(Value::Decimal)
+                .unwrap_or(Value::Null)
+        }
+        JavaType::Integer | JavaType::Short | JavaType::Byte | JavaType::Long | JavaType::BigInteger if count != 0 => {
+            let whole = sum.big_int().unwrap_or(0) / i128::from(count);
+            class.coerce(Value::from_big_int(whole).unwrap_or_default())
+        }
+        _ => class.coerce(Value::Double(sum.as_f64().unwrap_or(0.0) / count as f64)),
     }
 }
 
@@ -124,17 +150,7 @@ fn update_var(st: &mut VarState, def: &VarDef, ev: Value) {
                 });
             }
             if let Some(s) = &st.sum {
-                st.value = match class {
-                    // Jasper divides with MathContext.DECIMAL64.
-                    JavaType::BigDecimal => crate::value::java_decimal_divide(
-                        s.as_decimal().unwrap_or_default(),
-                        rust_decimal::Decimal::from(st.count),
-                        16,
-                    )
-                    .map(Value::Decimal)
-                    .unwrap_or(Value::Null),
-                    _ => class.coerce(Value::Double(s.as_f64().unwrap_or(0.0) / st.count as f64)),
-                };
+                st.value = average(s, st.count, class);
             }
         }
         Calculation::Highest | Calculation::Lowest => {
@@ -3628,8 +3644,11 @@ fn percentage(value: &Value, total: &Value, class: JavaType) -> Value {
             Value::Decimal(q.round_dp_with_strategy(scaled.scale(), rust_decimal::RoundingStrategy::MidpointAwayFromZero))
         }
         JavaType::Integer | JavaType::Short | JavaType::Byte | JavaType::Long | JavaType::BigInteger => {
-            let (v, t) = (value.as_i64().unwrap_or(0), total.as_i64().unwrap_or(1).max(1));
-            class.coerce(Value::Long(v.wrapping_mul(100) / t))
+            let (Some(v), Some(t)) = (value.big_int(), total.big_int().filter(|t| *t != 0)) else { return class.zero() };
+            match class {
+                JavaType::BigInteger => Value::from_big_int(v * 100 / t).unwrap_or_default(),
+                _ => class.coerce(Value::Long((v as i64).wrapping_mul(100).wrapping_div(t as i64))),
+            }
         }
         _ => class.coerce(Value::Double(100.0 * value.as_f64().unwrap_or(0.0) / total.as_f64().unwrap_or(1.0))),
     }
@@ -3967,16 +3986,7 @@ fn merge_states(def: &VarDef, states: &[&VarState]) -> Option<VarState> {
                 }
             }
             out.value = match &out.sum {
-                Some(s) if out.count > 0 => match class {
-                    JavaType::BigDecimal => crate::value::java_decimal_divide(
-                        s.as_decimal().unwrap_or_default(),
-                        rust_decimal::Decimal::from(out.count),
-                        16,
-                    )
-                    .map(Value::Decimal)
-                    .unwrap_or(Value::Null),
-                    _ => class.coerce(Value::Double(s.as_f64().unwrap_or(0.0) / out.count as f64)),
-                },
+                Some(s) if out.count > 0 => average(s, out.count, class),
                 _ => Value::Null,
             };
         }

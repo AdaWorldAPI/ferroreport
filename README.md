@@ -177,7 +177,8 @@ be far larger than memory; `--max-pages`, `--max-rows` and `--timeout` stop a re
 past what you expect (`--max-rows` counts the rows of subreports and datasets too, and stops a
 summary over a million rows, which prints a single page). Values are converted to the
 class each field declares (`java.math.BigDecimal`, `java.util.Date` from ISO-8601 strings,
-`java.util.List` from nested arrays, `byte[]` from base64, ...).
+`java.sql.Time` from `"10:30:00"`, `java.util.List` from nested arrays, `byte[]` from base64,
+...). A `BigDecimal` or a `BigInteger` holds 28 digits, in the data and in what is worked out from it.
 
 Images and subreports are looked up next to the template (add more directories with
 `--resources DIR`). A subreport that names `lines.jasper` is rendered from `lines.jrxml` (or
@@ -348,7 +349,8 @@ spreadsheet made from a template looks the way it did with Jasper:
   `net.sf.jasperreports.export.xls.detect.cell.type`) to write numbers as numbers with their
   format: the text field's pattern as an Excel number format, quoted text and the currency of
   the report's locale included (`¤#,##0.00` in `es_DO` is `"RD$"#,##0.00`), or the element's
-  `net.sf.jasperreports.export.xls.pattern`.
+  `net.sf.jasperreports.export.xls.pattern`. Excel keeps 15 digits of a number, whoever writes it:
+  leave identifiers longer than that as text.
 - JasperReports' Excel properties: `net.sf.jasperreports.export.xls.formula` on a text (a fixed
   `<property>` or a `<propertyExpression>`, such as `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`)
   makes its cell a formula, which Excel works out when it opens the file;
@@ -645,7 +647,7 @@ chart, XChart, a generic element).
 `tools/compare.py` renders every template in `fixtures/` with JasperReports 6.20.6 and with
 ferroreport, rasterizes both PDFs and compares them pixel by pixel. A fixture matches when fewer
 than 0.15% of the inked pixels differ (font anti-aliasing noise); most match exactly. Today all
-91 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
+93 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
 [JasperReports workflow](.github/workflows/jasper.yml) runs the comparison, against JasperReports
 itself, on every pull request. Barcode geometry is also checked bar by bar against barcode4j itself
 (`crates/ferroreport/tests/barcode4j.rs`) and against Barbecue (`crates/ferroreport/tests/data/barbecue.txt`: 115
@@ -775,6 +777,8 @@ not compared with Jasper's.
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
 | 97-frame-draw-borders | Frames with padding and `borderSplitType="DrawBorders"` that split over three pages: the top and bottom borders are drawn on every piece | identical (6.20.6) |
 | 98-frame-continuation | A row whose framed text goes on over the next page: the gap under the frame is kept there | identical (6.20.6) |
+| 115-exact-numbers | `Long`, `BigInteger` and `BigDecimal` values of 16 to 27 digits, from JSON numbers and strings: printed, with a pattern, in arithmetic and comparisons, as group keys and in sums and averages; numbers too large for `Integer`, `Short` and `Byte` | identical (6.20.6) |
+| 116-iso-dates-and-times | Dates, timestamps and `java.sql.Time` values as `java.time` writes them: with and without seconds, fractions, offsets and zone names, with and without a pattern | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,

@@ -383,6 +383,9 @@ pub fn matrix(msg: &str, o: &Options) -> Result<(Vec<Vec<bool>>, usize), String>
     if o.level > 8 {
         return Err("PDF417: error correction level must be between 0 and 8".into());
     }
+    if o.min_cols == 0 {
+        return Err("PDF417: minColumns must be at least 1".into());
+    }
     let k = ec_count(o.level);
     let data = encode_high_level(msg)?;
     let m = data.len();
@@ -509,6 +512,22 @@ pub fn barbecue_matrix(msg: &str) -> Result<Vec<Vec<bool>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_columns_is_an_error() {
+        let o = Options {
+            min_cols: 0,
+            max_cols: 30,
+            min_rows: 3,
+            max_rows: 90,
+            ratio: 3.0,
+            level: 0,
+            module_width: 0.35,
+            row_height: 1.0,
+        };
+        assert!(matrix("ferroreport", &o).unwrap_err().contains("minColumns"));
+        assert!(matrix("ferroreport", &Options { min_cols: 1, ..o }).is_ok());
+    }
 
     #[test]
     fn text_and_numbers_compact_as_barcode4j() {
