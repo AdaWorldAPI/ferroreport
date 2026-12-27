@@ -360,8 +360,7 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
       <p>Parts it cannot edit yet (charts, tables, crosstabs, subreports) are shown as boxes and saved as they were.
         Images are kept inside the template as <code>data:</code> URIs, which ferroreport reads and JasperReports does not: give
         JasperReports the image as a file instead. A <code>.ferro</code> it saves has every position written out, as
-        <code>convert</code> writes it, and <code>import</code>s and <code>def</code>s are expanded. A group's <i>Keep each one on
-        one page</i> (<code>keepTogether</code>) is saved for JasperReports; ferroreport does not apply it yet.</p>
+        <code>convert</code> writes it, and <code>import</code>s and <code>def</code>s are expanded.</p>
       <p>Editors can do the same from JavaScript: <code>toTree(template)</code> gives any template as a tree of its JRXML 7 form,
         and <code>fromTree(tree, "ferro" | "jrxml")</code> writes it back (see <a href="#js">JavaScript</a>).</p>
 
@@ -1058,6 +1057,9 @@ ferroreport render invoice.jrxml -d rows.json -o invoice.pdf --sign-key key.pem 
         <li><b>Values known only later</b>, such as "page 3 of 240", a grand total in the title or a group total in the group header, are
           added to their page when they are known, without holding the page back. If something is drawn over such a value, its page waits
           for it instead, so the result is always the same document.</li>
+        <li><b>A report that sorts its rows</b> (<code>&lt;sortField&gt;</code> in the template, or <code>SORT_FIELDS</code> among the parameters)
+          reads them all before its first page, and keeps them until they are printed. To keep memory flat, sort in the query. A
+          <code>&lt;filterExpression&gt;</code> alone does not need it.</li>
         <li><b>A crosstab over the report's own rows</b> needs them all, so those rows are kept until the crosstab prints. Crosstabs,
           tables, lists and subreports over nested data are not affected.</li>
       </ul>

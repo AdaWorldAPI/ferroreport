@@ -633,10 +633,9 @@ fn logic(mut items: Vec<Item>) -> Result<Vec<Item>> {
                     let list = item.text.take().ok_or_else(|| err(line, "`each` needs a list: each : $F{lines}"))?;
                     *n += 1;
                     let name = format!("each{n}");
-                    let (declared, parts): (Vec<Item>, Vec<Item>) = item
-                        .kids
-                        .into_iter()
-                        .partition(|k| matches!(k.head.as_str(), "field" | "variable" | "parameter" | "sortField" | "group"));
+                    let (declared, parts): (Vec<Item>, Vec<Item>) = item.kids.into_iter().partition(|k| {
+                        matches!(k.head.as_str(), "field" | "variable" | "parameter" | "sortField" | "filterExpression" | "group")
+                    });
                     datasets.push(plain("dataset", vec![Token::Word(name.clone())], None, declared));
                     let source = if list.trim_start().starts_with("new ") {
                         list
@@ -1626,6 +1625,8 @@ fn walk_expressions(n: &mut Node, scope: Option<String>, rewrite: bool, found: &
     if let Some(i) = n.attrs.iter().position(|(k, _)| k == IMPLIED) {
         let (_, names) = n.attrs.remove(i);
         found.extend(names.split(' ').map(|s| (scope.clone(), s.to_string())));
+    } else if n.name == "sortField" && n.attr("type") != Some("Variable") {
+        found.extend(n.attr("name").map(|name| (scope.clone(), name.to_string())));
     } else if rewrite && (n.name == "expression" || n.name.ends_with("Expression")) {
         if let Some((text, names)) = short_refs(&n.text) {
             n.text = text;

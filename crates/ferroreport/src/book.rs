@@ -414,7 +414,7 @@ fn fill_once(
         at_group: HashMap::new(),
     };
     let groups = &report.groups;
-    if f.rows.advance(f.images)? {
+    if f.first_row()? {
         f.reset_where(|_| true)?;
         let mut first = true;
         loop {
@@ -439,7 +439,7 @@ fn fill_once(
                 f.committed = est;
             }
             first = false;
-            if !f.rows.advance(f.images)? {
+            if !f.next_row()? {
                 break;
             }
         }

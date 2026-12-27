@@ -11,9 +11,26 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   byte). `tools/oracle/pom.xml` lists the jars, `tools/compare.py --explain` names the words that
   moved, and `tools/compare_sheets.py` says which rows and cells differ. The one fixture with a
   known difference (hyphenation, which JasperReports does not do) is listed in it with the reason.
+- **Groups kept together** (`keepTogether="true"`): when the page or column ends inside the group,
+  what it has printed goes to the next one with it, as in JasperReports. It was ignored, as were
+  `minDetailsToStartFromTop`, `preventOrphanFooter`, `footerPosition` (`StackAtBottom`,
+  `ForceAtBottom`, `CollateAtBottom`), `isResetPageNumber` and `isReprintHeaderOnEachColumn`: they
+  all do what they say now. In subreports and tables too, where `isStartNewPage`,
+  `isReprintHeaderOnEachPage` and `minHeightToStartNewPage` were ignored as well.
+- **Sorted rows** (`<sortField>`): the rows are put in order before the report is filled, by fields
+  or variables, ascending or descending, texts as in a dictionary (`Ángel` next to `angel`, and in
+  Spanish `Ñame` after `Nube`), in the report and in the subdatasets of tables,
+  lists, charts and crosstabs. It was ignored. `SORT_FIELDS` among the parameters adds more. A
+  report that sorts keeps all its rows in memory.
+- **`<filterExpression>`** leaves rows out of a dataset, and `REPORT_MAX_COUNT` among the
+  parameters stops after that many, both after sorting. Both were ignored.
+- A page footer that prints a field shows the last row of its page, not the first of the next one,
+  when the page ends before a row. A second detail band that goes to the next page, and a row that
+  moves there because it may not be split, count in the page totals where JasperReports counts them.
+- A group nested in one that starts a page does not start another one right after its header.
 - **Designer: groups** (#102). Group the rows by a field, or by the month or year of a date: the
   group gets an area before and after its rows, a name, and settings (start on a new page, print
-  its start again on every page, room to start, keep on one page for JasperReports). Groups can be
+  its start again on every page, room to start, keep on one page). Groups can be
   reordered and removed; removing one takes out the totals only it showed and leaves nothing that
   names it. A group opened without a header or footer has a place for them.
 - **Designer: several parts at once** (#100). Shift or Ctrl + click, a rectangle on empty paper,

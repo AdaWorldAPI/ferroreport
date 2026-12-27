@@ -194,6 +194,10 @@ fn group_cell<'c>(cells: &'c [(String, TableCell)], group: &str) -> Option<&'c T
     cells.iter().find(|(n, _)| n == group).map(|(_, cell)| cell)
 }
 
+/// The group whose footer is the column footer after a table's last row, when it has a table
+/// footer too.
+pub(crate) const LAST_COLUMN_FOOTER: &str = "__TableSummary";
+
 /// The report JasperReports fills for a table whose printed columns are `columns`, placed in
 /// an element `width` points wide.
 pub fn report(table: &TableElement, columns: &[FillColumn], width: f32) -> Report {
@@ -228,7 +232,7 @@ pub fn report(table: &TableElement, columns: &[FillColumn], width: f32) -> Repor
         groups.insert(
             0,
             Group {
-                name: "__TableSummary".into(),
+                name: LAST_COLUMN_FOOTER.into(),
                 expression: None,
                 start_new_page: false,
                 start_new_column: false,

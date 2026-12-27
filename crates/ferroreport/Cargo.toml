@@ -24,6 +24,8 @@ harfrust = "0.16"
 unicode-bidi = "0.3"
 unicode-script = "0.5"
 unicode-linebreak = "0.1"
+# Letters told from their accents, to sort rows as in a dictionary (`<sortField>`).
+unicode-normalization = "0.1"
 # Hyphenation of long words at line ends (`ferroreport.text.hyphenate`), with the patterns of
 # English, Spanish, French, Italian, Portuguese and Catalan embedded (about 60 KB);
 # feature `hyphenation-all` embeds every language hypher has (about 1.1 MB more).

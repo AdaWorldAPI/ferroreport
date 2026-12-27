@@ -353,6 +353,16 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   desplegables, casillas y botones de opción.
 - Estilos con herencia y estilos condicionales, texto justificado, `isRemoveLineWhenBlank`,
   `isPrintRepeatedValues`, grupos, variables y tiempos de evaluación.
+- Todo lo que dice dónde va un grupo en la página, también en subreportes y tablas: que no se
+  parta (`keepTogether`), en página o columna nueva, numerando desde 1, con su encabezado de nuevo
+  en cada página o columna, con un mínimo de espacio o de filas donde empieza, con el pie junto a
+  su última fila (`preventOrphanFooter`) o al fondo de la página (`footerPosition`).
+- Filas ordenadas antes de llenar el reporte (`<sortField>`, por campos y variables; los textos
+  como en un diccionario, con la ñ después de la n en español; en otros idiomas las letras con
+  acento pueden quedar en otro orden que en JasperReports), luego filtradas
+  (`<filterExpression>`) y hasta `REPORT_MAX_COUNT`, también en los subdatasets de tablas, listas,
+  gráficos y crosstabs. Ordenar necesita todas las filas en memoria; sin `<sortField>` se siguen
+  leyendo una a una.
 - Propiedades de estilo en los elementos (`net.sf.jasperreports.style.*`), fijas o con una
   expresión que se evalúa al llenar el elemento: negativos en rojo, filas de colores, celdas de
   crosstab sombreadas según su valor (con `java.awt.Color` y `JRColorUtil`). Van por encima del

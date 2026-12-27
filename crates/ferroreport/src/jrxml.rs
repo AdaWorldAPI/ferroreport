@@ -155,6 +155,21 @@ fn parse_bool(v: &str) -> bool {
     v.trim().eq_ignore_ascii_case("true")
 }
 
+/// The settings of the groups of a dataset that the model has no place for (`keepTogether`,
+/// `footerPosition`...), as the hidden parameter that keeps them (see [`crate::fill::groups`]).
+fn group_settings(node: &Node) -> Option<Parameter> {
+    use crate::fill::groups::{GroupSettings, GROUP_SETTINGS};
+    let kept: serde_json::Map<String, serde_json::Value> = node
+        .children_named("group")
+        .map(|g| (g.attr("name").unwrap_or_default().to_string(), GroupSettings::read(&|names| attr(g, names))))
+        .filter(|(_, s)| *s != GroupSettings::default())
+        .map(|(name, s)| (name, s.to_json()))
+        .collect();
+    let kept = crate::value::Value::Json(std::sync::Arc::new(serde_json::Value::Object(kept)));
+    let any = matches!(&kept, crate::value::Value::Json(v) if v.as_object().is_some_and(|o| !o.is_empty()));
+    any.then(|| Parameter { name: GROUP_SETTINGS.into(), class: JavaType::Object, default: Some(Expr::Lit(kept)) })
+}
+
 /// First attribute among `names` present on `node`.
 fn attr<'a>(node: &'a Node, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|n| node.attr(n))
@@ -1609,6 +1624,8 @@ impl Parser {
         for v in node.children_named("variable") {
             variables.push(self.variable(v)?);
         }
+        parameters.extend(self.row_settings(node)?);
+        parameters.extend(group_settings(node));
         let mut groups = Vec::new();
         for g in node.children_named("group") {
             groups.push(Group {
@@ -1633,6 +1650,29 @@ impl Parser {
             }
         }
         Ok(Dataset { name: node.attr("name").unwrap_or_default().to_string(), parameters, fields, variables, groups, query })
+    }
+
+    /// The `<sortField>`s and the `<filterExpression>` of a dataset, as the hidden parameters
+    /// that keep them (see [`crate::fill::ordered`]).
+    fn row_settings(&self, node: &Node) -> Result<Vec<Parameter>> {
+        use crate::fill::ordered::{SortField, FILTER, SORT_FIELDS};
+        let mut settings = Vec::new();
+        let sort: Vec<serde_json::Value> = node
+            .children_named("sortField")
+            .map(|f| {
+                let name = f.attr("name").unwrap_or_default();
+                let (descending, variable) = (f.attr("order") == Some("Descending"), f.attr("type") == Some("Variable"));
+                SortField { name: name.to_string(), descending, variable }.to_json()
+            })
+            .collect();
+        if !sort.is_empty() {
+            let list = crate::value::Value::Json(std::sync::Arc::new(serde_json::Value::Array(sort)));
+            settings.push(Parameter { name: SORT_FIELDS.into(), class: JavaType::Object, default: Some(Expr::Lit(list)) });
+        }
+        if let Some(filter) = self.child_expr(node, &["filterExpression"])? {
+            settings.push(Parameter { name: FILTER.into(), class: JavaType::Boolean, default: Some(filter) });
+        }
+        Ok(settings)
     }
 
     /// A `<datasetRun>` (of a table or list).

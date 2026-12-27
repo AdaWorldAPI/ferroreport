@@ -361,8 +361,7 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
       <p>Las partes que todavía no puede editar (gráficos, tablas, crosstabs, subreportes) se muestran como cajas y se guardan tal como estaban.
         Las imágenes se guardan dentro de la plantilla como URI <code>data:</code>, que ferroreport lee y JasperReports no: dale a
         JasperReports la imagen como archivo. Un <code>.ferro</code> que guarda tiene todas las posiciones escritas, como lo escribe
-        <code>convert</code>, y los <code>import</code> y <code>def</code> quedan expandidos. <i>Dejar cada uno en una sola
-        página</i> de un grupo (<code>keepTogether</code>) se guarda para JasperReports; ferroreport todavía no lo aplica.</p>
+        <code>convert</code>, y los <code>import</code> y <code>def</code> quedan expandidos.</p>
       <p>Los editores pueden hacer lo mismo desde JavaScript: <code>toTree(template)</code> da cualquier plantilla como un árbol de su forma JRXML 7,
         y <code>fromTree(tree, "ferro" | "jrxml")</code> la vuelve a escribir (ver <a href="#js">JavaScript</a>).</p>
 
@@ -1059,6 +1058,9 @@ ferroreport render invoice.jrxml -d rows.json -o invoice.pdf --sign-key key.pem 
         <li><b>Los valores que se conocen después</b>, como "página 3 de 240", un total general en el título o el total de un grupo en su encabezado,
           se agregan a su página cuando se conocen, sin retener la página. Si algo se dibuja encima de uno de esos valores, su página lo espera
           en su lugar, así que el resultado siempre es el mismo documento.</li>
+        <li><b>Un reporte que ordena sus filas</b> (<code>&lt;sortField&gt;</code> en la plantilla, o <code>SORT_FIELDS</code> entre los parámetros)
+          las lee todas antes de su primera página, y las guarda hasta imprimirlas. Para que la memoria no crezca, ordénalas en la consulta. Un
+          <code>&lt;filterExpression&gt;</code> solo no lo necesita.</li>
         <li><b>Un crosstab sobre las filas del propio reporte</b> las necesita todas, así que esas filas se guardan hasta que se imprime el crosstab. Los crosstabs,
           tablas, listas y subreportes sobre datos anidados no se ven afectados.</li>
       </ul>
