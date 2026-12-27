@@ -25,6 +25,8 @@ pub(crate) struct Node<'a> {
     pub what: What<'a>,
     /// A text's paragraph properties, when it has any ([`crate::print::text_paragraph`]).
     pub paragraph: Option<&'a crate::paragraph::TextParagraph>,
+    /// The item that draws a text, with its lines.
+    pub drawn: Option<&'a PrintItem>,
 }
 
 #[derive(Debug)]
@@ -60,7 +62,8 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
     let mut i = 0;
     while i < items.len() {
         match &items[i] {
-            PrintItem::Cell(c, _) => {
+            PrintItem::Cell(c, item) => {
+                let drawn = Some(&**item);
                 out.push(Node {
                     x: r(c.x),
                     y: r(c.y),
@@ -68,6 +71,7 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
                     h: r(c.h),
                     what: What::Text(c),
                     paragraph: crate::print::text_paragraph(&items[i]).map(|p| &**p),
+                    drawn,
                 });
                 i += 1;
             }
@@ -82,6 +86,7 @@ pub(crate) fn nodes(items: &[PrintItem]) -> Vec<Node<'_>> {
                     h: r(e.h),
                     what: What::Shape(e, children, drawn),
                     paragraph: None,
+                    drawn: None,
                 });
                 i = end;
             }

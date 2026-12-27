@@ -496,29 +496,6 @@ pub(crate) struct TextLine<'a> {
     pub cells: Vec<Placed<'a>>,
 }
 
-/// A run of lines laid out as a table: as many texts on each line, starting where the texts of
-/// the first line start.
-#[derive(Debug)]
-pub(crate) struct TableRun<'a> {
-    /// Where each column starts and how wide it is (points).
-    pub columns: Vec<(f32, f32)>,
-    pub rows: Vec<TextLine<'a>>,
-    /// How many rows at the top are headings (repeated on each page in Word).
-    pub header_rows: usize,
-}
-
-/// A piece of a page in reading order: a line of texts, or lines that make a table.
-#[derive(Debug)]
-pub(crate) enum Block<'a> {
-    Line(TextLine<'a>),
-    Table(TableRun<'a>),
-}
-
-/// How far apart two starts may be and still be the same column (points).
-const COLUMN_TOLERANCE: f32 = 3.0;
-/// The most a gap between two rows of a table may be, in heights of the row above it.
-const ROW_GAP_LIMIT: f32 = 1.5;
-
 /// The texts of a page as lines, top to bottom (texts with the same top are on one line, as
 /// is a text starting above the middle of the line before it).
 pub(crate) fn lines<'a>(mut texts: Vec<Placed<'a>>) -> Vec<TextLine<'a>> {
@@ -537,77 +514,6 @@ pub(crate) fn lines<'a>(mut texts: Vec<Placed<'a>>) -> Vec<TextLine<'a>> {
         line.cells.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     out
-}
-
-fn is_header_cell(t: &CellInfo) -> bool {
-    matches!(t.tag, Some(crate::model::Tag::HeaderCell))
-}
-
-/// Whether a line has the columns of a table.
-fn fits(columns: &[(f32, f32)], line: &TextLine<'_>) -> bool {
-    line.cells.len() == columns.len() && line.cells.iter().zip(columns).all(|(c, (x, _))| (c.x - x).abs() <= COLUMN_TOLERANCE)
-}
-
-/// The lines of a page as blocks: runs of at least two lines with the same two or more
-/// columns are tables, the other lines stay lines.
-pub(crate) fn blocks<'a>(lines: Vec<TextLine<'a>>) -> Vec<Block<'a>> {
-    let mut out: Vec<Block<'a>> = Vec::new();
-    let mut pending: Option<TableRun<'a>> = None;
-    let close = |pending: &mut Option<TableRun<'a>>, out: &mut Vec<Block<'a>>| {
-        if let Some(mut run) = pending.take() {
-            if run.rows.len() >= 2 {
-                run.header_rows = header_rows(&run.rows);
-                out.push(Block::Table(run));
-            } else {
-                out.extend(run.rows.into_iter().map(Block::Line));
-            }
-        }
-    };
-    for line in lines {
-        if let Some(run) = pending.as_mut() {
-            let last = run.rows.last().expect("a run has rows");
-            let gap = line.top - last.bottom;
-            if fits(&run.columns, &line) && gap <= (last.bottom - last.top) * ROW_GAP_LIMIT {
-                run.rows.push(line);
-                continue;
-            }
-            close(&mut pending, &mut out);
-        }
-        if line.cells.len() >= 2 {
-            let columns = line.cells.iter().map(|c| (c.x, c.w)).collect();
-            pending = Some(TableRun { columns, rows: vec![line], header_rows: 0 });
-        } else {
-            out.push(Block::Line(line));
-        }
-    }
-    close(&mut pending, &mut out);
-    out
-}
-
-/// The heading rows of a table: those whose texts are all column headings, or a first row all
-/// in bold over rows that are not.
-fn header_rows(rows: &[TextLine<'_>]) -> usize {
-    let tagged = rows.iter().take_while(|r| r.cells.iter().all(|c| is_header_cell(c))).count();
-    if tagged > 0 {
-        return tagged;
-    }
-    let bold = |r: &TextLine<'_>| r.cells.iter().all(|c| c.font.bold);
-    match rows {
-        [first, second, ..] if bold(first) && !bold(second) => 1,
-        _ => 0,
-    }
-}
-
-/// The table's columns with their widths up to the next column (the last keeps its own).
-pub(crate) fn column_widths(columns: &[(f32, f32)]) -> Vec<f32> {
-    columns
-        .iter()
-        .enumerate()
-        .map(|(i, (x, w))| match columns.get(i + 1) {
-            Some((next, _)) => (next - x).max(*w).max(1.0),
-            None => w.max(1.0),
-        })
-        .collect()
 }
 
 /// The text of each line of a text with its styled pieces: (text, style) per piece.

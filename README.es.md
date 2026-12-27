@@ -431,9 +431,14 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   marcados `h1` a `h6` con los estilos *Título 1* a *Título 6* de Word (el panel de navegación y
   el índice los encuentran; `ferroreport.export.docx.toc="true"` pone un índice al inicio);
   listas reales (líneas que empiezan con viñeta o número, y textos con
-  `ferroreport.export.docx.list` `bullet` o `number`); tablas reales de Word con la fila de
-  encabezado repetida en cada página, e imágenes en su propio párrafo. Se llena como una sola
-  página (como con `isIgnorePagination`) y Word pagina el texto.
+  `ferroreport.export.docx.list` `bullet` o `number`); tablas reales de Word con los anchos,
+  alturas, rellenos, bordes y fondos del reporte y la fila de encabezado repetida en cada página;
+  enlaces y marcadores; líneas, rectángulos y marcos como bordes y fondos; e imágenes. El
+  encabezado y el pie de página son los de Word, con campos `PAGE` y `NUMPAGES`; si sus valores
+  cambian a lo largo del reporte (un total de página, un campo de la fila) se quedan en el texto,
+  una vez. Se llena como una sola página (como con `isIgnorePagination`) y Word pagina el texto:
+  el número de páginas que devuelve ferroreport es una estimación. Las elipses, las líneas
+  inclinadas y las esquinas redondeadas no salen.
 - Exportación a PowerPoint (`.pptx`) como la de JasperReports: una diapositiva del tamaño de la
   página por cada página, cada texto un cuadro de texto con sus fuentes, colores, alineación,
   relleno y rotación, los rectángulos, elipses y líneas como formas, y las imágenes, gráficos y
