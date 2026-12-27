@@ -646,6 +646,24 @@ fn a_tagged_pdf_has_tables_and_headings() {
         assert_eq!(count(pdf, "/S /Div"), 0);
     }
 
+    // A cell that is a text alone, with a link in one, is as much a cell as one with a frame:
+    // two columns of rows with a header, on one page, are one table of four rows and two columns.
+    let template = r##"<jasperReport name="Cells" whenNoDataType="AllSectionsNoDetail" pageWidth="300" pageHeight="200" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+  <style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+  <subDataset name="d"/>
+  <title><band height="60"><componentElement><reportElement x="0" y="0" width="200" height="40"/>
+    <jr:table xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components"><datasetRun subDataset="d"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.JREmptyDataSource(3)]]></dataSourceExpression></datasetRun>
+    <jr:column width="100"><jr:columnHeader height="12"><staticText><reportElement x="0" y="0" width="100" height="12"/><text><![CDATA[Item]]></text></staticText></jr:columnHeader><jr:detailCell height="12"><textField hyperlinkType="Reference"><reportElement x="0" y="0" width="100" height="12"/><textFieldExpression><![CDATA["row " + $V{REPORT_COUNT}]]></textFieldExpression><hyperlinkReferenceExpression><![CDATA["https://example.com"]]></hyperlinkReferenceExpression></textField></jr:detailCell></jr:column>
+    <jr:column width="100"><jr:columnHeader height="12"><staticText><reportElement x="0" y="0" width="100" height="12"/><text><![CDATA[Qty]]></text></staticText></jr:columnHeader><jr:detailCell height="12"><textField><reportElement x="0" y="0" width="100" height="12"/><textFieldExpression><![CDATA[$V{REPORT_COUNT}]]></textFieldExpression></textField></jr:detailCell></jr:column>
+    </jr:table></componentElement></band></title>
+</jasperReport>"##;
+    let report = ferroreport::parse(template).unwrap();
+    let mut out = Vec::new();
+    let none: RowIter = Box::new(std::iter::empty());
+    Renderer::new().tagged(true).render_to(&report, none, Default::default(), Format::Pdf, &mut out).unwrap();
+    let tags = ["/S /Table", "/S /TR", "/S /TH", "/S /TD", "/S /Link", "/S /Div"].map(|t| count(&out, t));
+    assert_eq!(tags, [1, 4, 2, 6, 3, 0]);
+
     let template = r#"<jasperReport name="Headings" whenNoDataType="AllSectionsNoDetail" pageWidth="300" pageHeight="200" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
   <style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="10"/>
   <title><band height="60">

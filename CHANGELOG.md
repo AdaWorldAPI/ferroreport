@@ -176,6 +176,9 @@ which were ignored), reports that use it come out different from 1.11.0.
   20 MB went over 700 MB in six minutes of load. It now uses one arena per processor, at least
   two, and gives large blocks back at once. The library's own settings (`MALLOC_ARENA_MAX`,
   `MALLOC_MMAP_THRESHOLD_`) are respected.
+- **Tagged PDFs**: a table's cell that is only a text, without borders or a background, is a cell
+  of the table for screen readers, with its link in it. It was a paragraph beside the table, which
+  came out in pieces.
 - `ferroreport_renders_in_flight` no longer counts forever a render that ended in an internal
   error (#97).
 - `tools/soak.py` keeps the server busy for minutes with every fixture, format and way to ask, and
