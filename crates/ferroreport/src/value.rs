@@ -125,8 +125,11 @@ impl JavaType {
             return v;
         }
         match self {
-            JavaType::Integer | JavaType::Short | JavaType::Byte => v.as_i64().map(|n| Value::Int(n as i32)).unwrap_or(v),
-            JavaType::Long | JavaType::BigInteger => v.as_i64().map(Value::Long).unwrap_or(v),
+            JavaType::Integer => v.java_int().map(Value::Int).unwrap_or(v),
+            JavaType::Short => v.java_int().map(|n| Value::Int((n as i16).into())).unwrap_or(v),
+            JavaType::Byte => v.java_int().map(|n| Value::Int((n as i8).into())).unwrap_or(v),
+            JavaType::Long => v.as_i64().map(Value::Long).unwrap_or(v),
+            JavaType::BigInteger => v.big_int().and_then(Value::from_big_int).unwrap_or(v),
             JavaType::Double => v.as_f64().map(Value::Double).unwrap_or(v),
             JavaType::Float => v.as_f64().map(|f| Value::Float(f as f32)).unwrap_or(v),
             JavaType::BigDecimal => v.as_decimal().map(Value::Decimal).unwrap_or(v),
@@ -173,12 +176,39 @@ impl Value {
         }
     }
 
+    /// `Number.intValue()`: a whole number keeps its low 32 bits, one with a fraction loses it
+    /// and stops at the limits of an int.
+    pub(crate) fn java_int(&self) -> Option<i32> {
+        match self {
+            Value::Float(f) => Some(*f as i32),
+            Value::Double(f) => Some(*f as i32),
+            _ => self.as_i64().map(|n| n as i32),
+        }
+    }
+
+    /// The whole part of a number that may be larger than a long (`java.math.BigInteger`).
+    pub(crate) fn big_int(&self) -> Option<i128> {
+        match self {
+            Value::Decimal(d) => Some(d.trunc().mantissa()),
+            _ => self.as_i64().map(i128::from),
+        }
+    }
+
+    /// A `java.math.BigInteger`: a long, or, when it is larger, a decimal with no fraction.
+    /// `None` when it has more digits than those hold.
+    pub(crate) fn from_big_int(n: i128) -> Option<Value> {
+        match i64::try_from(n) {
+            Ok(n) => Some(Value::Long(n)),
+            Err(_) => Decimal::try_from_i128_with_scale(n, 0).ok().map(Value::Decimal),
+        }
+    }
+
     pub fn as_decimal(&self) -> Option<Decimal> {
         match self {
             Value::Int(n) => Some(Decimal::from(*n)),
             Value::Long(n) => Some(Decimal::from(*n)),
-            Value::Float(f) => Decimal::from_str_exact(&java_float_to_string(*f)).ok(),
-            Value::Double(f) => Decimal::from_str_exact(&shortest_plain(*f)).ok(),
+            Value::Float(f) if f.is_finite() => Decimal::from_str_exact(&java_float_to_string(*f)).ok(),
+            Value::Double(f) if f.is_finite() => Decimal::from_str_exact(&shortest_plain(*f)).ok(),
             Value::Decimal(d) => Some(*d),
             _ => None,
         }
@@ -277,13 +307,24 @@ impl Value {
 
 fn compare_numbers(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
-        (Value::Decimal(_), _) | (_, Value::Decimal(_)) => Some(a.as_decimal()?.cmp(&b.as_decimal()?)),
+        (Value::Decimal(_), _) | (_, Value::Decimal(_)) => match (a.as_decimal(), b.as_decimal()) {
+            (Some(a), Some(b)) => Some(a.cmp(&b)),
+            // A double that no decimal holds (1e30, NaN).
+            _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+        },
         (Value::Int(_) | Value::Long(_), Value::Int(_) | Value::Long(_)) => Some(a.as_i64()?.cmp(&b.as_i64()?)),
         _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
     }
 }
 
-/// `a.divide(b, new MathContext(precision, HALF_EVEN))` with Java's scale rules: an exact
+/// `BigDecimalUtils.divide`, which JasperReports divides averages with: to 16 significant digits,
+/// or as many as the longer of the two numbers has.
+pub(crate) fn jasper_divide(a: Decimal, b: Decimal) -> Option<Decimal> {
+    let digits = |d: Decimal| d.mantissa().unsigned_abs().checked_ilog10().map_or(1, |n| n + 1);
+    java_decimal_divide(a, b, digits(a).max(digits(b)).max(16))
+}
+
+/// `a.divide(b, new MathContext(precision, HALF_UP))` with Java's scale rules: an exact
 /// quotient keeps at least the preferred scale `a.scale() - b.scale()`; an inexact one is
 /// rounded to `precision` significant digits.
 pub fn java_decimal_divide(a: Decimal, b: Decimal, precision: u32) -> Option<Decimal> {
@@ -310,7 +351,7 @@ pub fn java_decimal_divide(a: Decimal, b: Decimal, precision: u32) -> Option<Dec
         0
     };
     let max_dp = (precision as i64 - int_digits + leading_zeros).clamp(0, 28) as u32;
-    let mut r = q.round_dp_with_strategy(max_dp, RoundingStrategy::MidpointNearestEven);
+    let mut r = q.round_dp_with_strategy(max_dp, RoundingStrategy::MidpointAwayFromZero);
     if exact {
         r = r.normalize();
         if r.scale() < preferred {
@@ -418,13 +459,21 @@ mod tests {
     }
 
     #[test]
-    fn decimal_divide_matches_java_decimal64() {
+    fn decimal_divide_matches_java() {
         let d = |s: &str| s.parse::<Decimal>().unwrap();
         // Expected values printed by Java 21.
         assert_eq!(java_decimal_divide(d("28.837"), d("30"), 16).unwrap().to_string(), "0.9612333333333333");
         assert_eq!(java_decimal_divide(d("10.000"), d("4"), 16).unwrap().to_string(), "2.500");
         assert_eq!(java_decimal_divide(d("10"), d("3"), 16).unwrap().to_string(), "3.333333333333333");
         assert_eq!(java_decimal_divide(d("-5.5"), d("2"), 16).unwrap().to_string(), "-2.75");
+        assert_eq!(java_decimal_divide(d("3.000000000000001"), d("2"), 16).unwrap().to_string(), "1.500000000000001");
+        // Longer than 16 digits: as many as the dividend has.
+        assert_eq!(
+            jasper_divide(d("9007199254741061.523456789012"), d("5")).unwrap().to_string(),
+            "1801439850948212.304691357802"
+        );
+        assert_eq!(jasper_divide(d("28.837"), d("30")).unwrap().to_string(), "0.9612333333333333");
+        assert_eq!(jasper_divide(d("0"), d("3")).unwrap().to_string(), "0");
     }
 
     #[test]

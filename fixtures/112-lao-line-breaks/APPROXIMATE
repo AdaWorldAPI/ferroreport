@@ -1,0 +1,1 @@
+JasperReports breaks Lao lines at spaces only and cuts words where the line ends (Java has a dictionary for Thai alone); ferroreport breaks between words. Only the page count is compared.

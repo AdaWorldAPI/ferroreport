@@ -52,6 +52,7 @@ export const round = (v) => Math.round(v * 100) / 100;
 const ROOT_ORDER = ["property", "import", "template", "style", "dataset", "parameter", "query", "field",
   "sortField", "variable", "filterExpression", "group", "background", "title", "pageHeader", "columnHeader",
   "detail", "columnFooter", "pageFooter", "lastPageFooter", "summary", "noData"];
+const GROUP_ORDER = ["expression", "groupHeader", "groupFooter"];
 
 /** Puts `node` among the children of `parent` where JRXML expects it. */
 export function insertOrdered(parent, node, order = ROOT_ORDER) {
@@ -100,14 +101,30 @@ export function bands(root) {
     }
   };
   const groups = kids(root, "group");
+  // A group's header or footer. Its key has the group's hidden id, so renaming the group keeps it.
+  const groupBands = (g, kind) => {
+    const holder = child(g, kind);
+    const list = holder ? kids(holder, "band") : [];
+    const entry = (node, i) => ({
+      key: `${kind === "groupHeader" ? "gh" : "gf"}:${g._id}:${i}`, kind, group: g.attrs.name, groupId: g._id,
+      label: `${kind === "groupHeader" ? "Group header" : "Group footer"}: ${g.attrs.name}${list.length > 1 ? ` (${i + 1})` : ""}`,
+      help: BAND_HELP[kind], node,
+    });
+    list.forEach((b, i) => out.push(entry(b, i)));
+    // A group without one gets a place for it (not the groups of a book, which hold parts).
+    if (!holder || holder.children.length === 0) {
+      out.push({
+        ...entry(null, 0),
+        create: () => {
+          const h = child(g, kind) || insertOrdered(g, make(kind), GROUP_ORDER);
+          if (!child(h, "band")) h.children.push(make("band", { height: "0" }));
+          return child(h, "band");
+        },
+      });
+    }
+  };
   ["background", "title", "pageHeader", "columnHeader"].forEach(simple);
-  for (const g of groups) {
-    const gh = child(g, "groupHeader");
-    (gh ? kids(gh, "band") : []).forEach((b, i, all) => out.push({
-      key: `gh:${g.attrs.name}:${i}`, kind: "groupHeader", group: g.attrs.name,
-      label: `Group header: ${g.attrs.name}${all.length > 1 ? ` (${i + 1})` : ""}`, help: BAND_HELP.groupHeader, node: b,
-    }));
-  }
+  for (const g of groups) groupBands(g, "groupHeader");
   const detail = child(root, "detail");
   const detailBands = detail ? kids(detail, "band") : [];
   if (detailBands.length === 0) {
@@ -123,14 +140,157 @@ export function bands(root) {
     key: `detail:${i}`, kind: "detail", label: detailBands.length > 1 ? `Detail ${i + 1}` : "Detail",
     help: BAND_HELP.detail, node: b,
   }));
-  for (const g of [...groups].reverse()) {
-    const gf = child(g, "groupFooter");
-    (gf ? kids(gf, "band") : []).forEach((b, i, all) => out.push({
-      key: `gf:${g.attrs.name}:${i}`, kind: "groupFooter", group: g.attrs.name,
-      label: `Group footer: ${g.attrs.name}${all.length > 1 ? ` (${i + 1})` : ""}`, help: BAND_HELP.groupFooter, node: b,
-    }));
-  }
+  for (const g of [...groups].reverse()) groupBands(g, "groupFooter");
   ["columnFooter", "pageFooter", "lastPageFooter", "summary", "noData"].forEach(simple);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Groups. The first group of the template is the outermost one.
+
+export const groupExpression = (g) => ((child(g, "expression") || {}).text || "").trim();
+
+/** The parts in a group's header and footer. */
+export const groupParts = (g) => ["groupHeader", "groupFooter"].flatMap((k) => kids(child(g, k) || { children: [] }, "band")).flatMap(elementsOf);
+
+const isExpression = (n) => /expression$/i.test(n.tag);
+
+/**
+ * Visits the nodes of a report that are worked out with its own rows, which are the ones that
+ * can name its groups: not the other datasets, nor what a list, a table or a chart works out
+ * with the rows of one (what is given to that dataset does count).
+ */
+function visitMain(root, visit) {
+  const walk = (n) => {
+    const run = child(n, "datasetRun");
+    if (run) return walk({ ...run, children: run.children });
+    visit(n);
+    n.children.forEach(walk);
+  };
+  root.children.filter((c) => c.tag !== "dataset").forEach(walk);
+}
+
+/** `base`, or `base 2`, `base 3`...: a name no group has, nor a variable its counter would have. */
+export function groupName(root, base, except = null) {
+  const clean = base.replace(/[{}\p{Cc}]/gu, "").trim() || "Group";
+  const taken = (n) => kids(root, "group").some((g) => g !== except && g.attrs.name === n)
+    || kids(root, "variable").some((v) => v.attrs.name === `${n}_COUNT`);
+  let name = clean;
+  for (let i = 2; taken(name); i++) name = `${clean} ${i}`;
+  return name;
+}
+
+/** Adds a group inside the ones there are, with `parts` in its header and an empty footer. */
+export function addGroup(root, name, expression, parts = [], headerHeight = 24) {
+  return insertOrdered(root, make("group", { name }, [
+    make("expression", {}, [], expression),
+    make("groupHeader", {}, [make("band", { height: String(headerHeight) }, parts)]),
+    make("groupFooter", {}, [make("band", { height: "0" })]),
+  ]));
+}
+
+export function setGroupExpression(g, text) {
+  const e = child(g, "expression") || insertOrdered(g, make("expression"), GROUP_ORDER);
+  e.text = text;
+}
+
+/** Renames a group everywhere it is named: totals that start over with it, late values, its counter. */
+export function renameGroup(root, g, name) {
+  const old = g.attrs.name;
+  if (name === old) return;
+  visitMain(root, (n) => {
+    for (const k of ["resetGroup", "incrementGroup", "evaluationGroup"]) if (n.attrs[k] === old) n.attrs[k] = name;
+    if (isExpression(n) && n.text) n.text = n.text.replaceAll(`$V{${old}_COUNT}`, () => `$V{${name}_COUNT}`);
+  });
+  g.attrs.name = name;
+}
+
+/** Moves a group out (-1) or in (1) by one. Gives false when there is nowhere to go. */
+export function moveGroup(root, g, by) {
+  const groups = kids(root, "group");
+  const other = groups[groups.indexOf(g) + by];
+  if (!other) return false;
+  const a = root.children.indexOf(g), b = root.children.indexOf(other);
+  root.children[a] = other;
+  root.children[b] = g;
+  return true;
+}
+
+/** Whether something in the report other than the variable itself uses variable `name`. */
+function usesVariable(root, name) {
+  const inside = (n) => (n.tag === "variable" && n.attrs.name === name ? false
+    : n.attrs.toVariable === name || (isExpression(n) && (n.text || "").includes(`$V{${name}}`)) || n.children.some(inside));
+  return inside(root);
+}
+
+/**
+ * Takes a group and its bands out, and leaves nothing that names it: totals that started over
+ * with the group and only its bands showed go with it; the others add up over the whole report,
+ * and values that waited for the end of the group wait for the end of the report. Gives
+ * `{ parts, removed, kept }`: how many parts went, and the names of those totals.
+ */
+export function removeGroup(root, g) {
+  const name = g.attrs.name;
+  const parts = groupParts(g).length;
+  const own = kids(root, "variable").filter((v) => v.attrs.resetGroup === name);
+  const shown = new Set(own.filter((v) => usesVariable(g, v.attrs.name)));
+  // A total the group shows may be worked out from another one: that one goes too.
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const v of own) if (!shown.has(v) && [...shown].some((s) => usesVariable({ ...s, tag: "" }, v.attrs.name))) grew = !!shown.add(v);
+  }
+  root.children.splice(root.children.indexOf(g), 1);
+  const removed = [];
+  for (let again = true; again;) {
+    again = false;
+    for (const v of shown) {
+      if (usesVariable(root, v.attrs.name)) continue;
+      root.children.splice(root.children.indexOf(v), 1);
+      shown.delete(v);
+      removed.push(v.attrs.name);
+      again = true;
+    }
+  }
+  visitMain(root, (n) => {
+    if (n.attrs.resetGroup === name) { delete n.attrs.resetType; delete n.attrs.resetGroup; }
+    if (n.attrs.incrementGroup === name) { delete n.attrs.incrementType; delete n.attrs.incrementGroup; }
+    if (n.attrs.evaluationGroup === name) { n.attrs.evaluationTime = "Report"; delete n.attrs.evaluationGroup; }
+    if (isExpression(n) && n.text) n.text = n.text.replaceAll(`$V{${name}_COUNT}`, () => "$V{REPORT_COUNT}");
+  });
+  return { parts, removed, kept: own.map((v) => v.attrs.name).filter((v) => !removed.includes(v)) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arranging several parts: places as `{ x, y, w, h }`, in the order they were selected.
+
+export function boundsOf(gs) {
+  const x = Math.min(...gs.map((g) => g.x)), y = Math.min(...gs.map((g) => g.y));
+  return { x, y, right: Math.max(...gs.map((g) => g.x + g.w)), bottom: Math.max(...gs.map((g) => g.y + g.h)) };
+}
+
+/** Lines parts up with the edge (or the middle) of the space they take together. */
+export function alignPlaces(gs, how) {
+  const b = boundsOf(gs);
+  const to = {
+    left: () => ({ x: b.x }), center: (g) => ({ x: Math.round((b.x + b.right - g.w) / 2) }), right: (g) => ({ x: b.right - g.w }),
+    top: () => ({ y: b.y }), middle: (g) => ({ y: Math.round((b.y + b.bottom - g.h) / 2) }), bottom: (g) => ({ y: b.bottom - g.h }),
+  }[how];
+  return gs.map((g) => ({ ...g, ...to(g) }));
+}
+
+/** Leaves the same space between parts, across ("x") or down ("y"); the outer ones stay. */
+export function distributePlaces(gs, axis) {
+  const size = axis === "x" ? "w" : "h";
+  const order = gs.map((_, i) => i).sort((a, b) => gs[a][axis] - gs[b][axis] || a - b);
+  const start = gs[order[0]][axis];
+  const end = Math.max(...gs.map((g) => g[axis] + g[size]));
+  const gap = (end - start - gs.reduce((s, g) => s + g[size], 0)) / Math.max(1, gs.length - 1);
+  const out = gs.map((g) => ({ ...g }));
+  let at = start;
+  for (const i of order) {
+    out[i][axis] = Math.round(at);
+    at += gs[i][size] + gap;
+  }
   return out;
 }
 
@@ -210,19 +370,85 @@ export function prettyExpression(e) {
   return m ? `${m[2]}` : e;
 }
 
-/** Sets the text of a static text, or the expression of a text field or image. */
+/** The expression of a text field, an image or a barcode, as it is written. */
+export function mainExpression(el) {
+  const bc = barcodeOf(el);
+  return ((bc ? child(bc.comp, "codeExpression") : child(el, "expression")) || {}).text || "";
+}
+
+/** Sets the text of a static text, or the expression of a text field, an image or a barcode. */
 export function setMainText(el, value) {
-  const tag = el.attrs.kind === "staticText" ? "text" : "expression";
-  let c = child(el, tag);
+  const bc = barcodeOf(el);
+  const holder = bc ? bc.comp : el;
+  const tag = bc ? "codeExpression" : el.attrs.kind === "staticText" ? "text" : "expression";
+  let c = child(holder, tag);
   if (!c) {
     c = make(tag, {}, [], "");
-    el.children.unshift(c);
+    holder.children.unshift(c);
   }
   c.text = value;
 }
 
 export function newElement(kind, x, y, width, height, attrs = {}) {
   return make("element", { kind, x: String(round(x)), y: String(round(y)), width: String(round(width)), height: String(round(height)), ...attrs });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Barcodes: `<element kind="component"><component kind="barcode4j:QRCode"><codeExpression>`, as
+// JasperReports 7 writes them.
+
+/**
+ * The barcodes the designer offers, by family, with a value each can draw: `matrix` ones are
+ * squares, `products` and `general` ones bars with their text, `postal` ones bars alone.
+ */
+export const BARCODES = {
+  QRCode: { family: "matrix", sample: "123456789012" },
+  DataMatrix: { family: "matrix", sample: "123456789012" },
+  PDF417: { family: "matrix", sample: "123456789012" },
+  Code128: { family: "general", sample: "123456789012" },
+  Code39: { family: "general", sample: "123456789012" },
+  EAN128: { family: "general", sample: "0112345678901231" },
+  Interleaved2Of5: { family: "general", sample: "123456789012" },
+  Codabar: { family: "general", sample: "a123456789012b" },
+  EAN13: { family: "products", sample: "123456789012" },
+  EAN8: { family: "products", sample: "1234567" },
+  UPCA: { family: "products", sample: "12345678901" },
+  UPCE: { family: "products", sample: "01234565" },
+  POSTNET: { family: "postal", sample: "12345" },
+  RoyalMailCustomer: { family: "postal", sample: "SN34RD1A" },
+  USPSIntelligentMail: { family: "postal", sample: "01234567094987654321" },
+};
+const LINEAR = new Set(Object.keys(BARCODES).filter((k) => ["general", "products"].includes(BARCODES[k].family)));
+const CHECKED = new Set(["Code39", "EAN128", "Interleaved2Of5", "EAN13", "EAN8", "UPCA", "UPCE"]);
+
+/** For a barcode, `{ comp, kind, linear }`: its component, what kind it is, and whether it is bars with a text. */
+export function barcodeOf(el) {
+  if (el.tag !== "element" || el.attrs.kind !== "component") return null;
+  const comp = child(el, "component");
+  const kind = comp && (comp.attrs.kind || "").split(":").pop();
+  if (kind === "barbecue") return { comp, kind, linear: comp.attrs.type !== "PDF417" };
+  return kind && Object.hasOwn(BARCODES, kind) ? { comp, kind, linear: LINEAR.has(kind) } : null;
+}
+
+export function newBarcode(kind, x, y, width, height, expression) {
+  const comp = make("component", { kind: `barcode4j:${kind}` }, [make("codeExpression", {}, [], expression)]);
+  if (kind === "QRCode") comp.attrs.errorCorrectionLevel = "M";
+  const el = newElement("component", x, y, width, height);
+  el.children.push(comp);
+  return el;
+}
+
+/** Makes a barcode one of another kind: it keeps its value, and the settings the new kind has too. */
+export function setBarcodeKind(el, kind) {
+  const { comp, kind: was, linear } = barcodeOf(el);
+  if (kind === was) return;
+  const a = comp.attrs;
+  const keep = ["evaluationTime", "evaluationGroup"];
+  if (linear && was !== "barbecue" && LINEAR.has(kind)) keep.push("moduleWidth", "orientation", "textPosition", "quietZone", "verticalQuietZone");
+  if (CHECKED.has(was) && CHECKED.has(kind)) keep.push("checksumMode");
+  comp.attrs = { kind: `barcode4j:${kind}`, ...(kind === "QRCode" ? { errorCorrectionLevel: "M" } : {}) };
+  for (const k of keep) if (a[k] !== undefined) comp.attrs[k] = a[k];
+  comp.children = comp.children.filter((c) => c.tag === "codeExpression" || (c.tag === "patternExpression" && was !== "barbecue" && kind !== "QRCode"));
 }
 
 // Borders: <box><pen .../> for all sides, or <topPen/> ... for some.

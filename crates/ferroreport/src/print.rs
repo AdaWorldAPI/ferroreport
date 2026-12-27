@@ -26,6 +26,9 @@ pub struct PrintLine {
     /// On the first line of a text element: the paragraph properties the DOCX and ODT
     /// exporters write for it, when it has any (see [`text_paragraph`]).
     pub(crate) paragraph: Option<Arc<crate::paragraph::TextParagraph>>,
+    /// On the first line of a text element: the text is in a row of data, which an Excel
+    /// autofilter ends with (see [`mark_data`]).
+    pub(crate) data: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -286,6 +289,29 @@ pub(crate) fn page_size(items: &[PrintItem]) -> Option<(f32, f32)> {
 /// Whether a link is the size of its page ([`PAGE_SIZE`]) rather than a link.
 pub(crate) fn is_page_size(info: &LinkInfo) -> bool {
     info.anchor.as_deref() == Some(PAGE_SIZE)
+}
+
+/// Marks the text element `item` draws as part of a row of data (a detail band), on the first
+/// line it prints: the XLSX exporter ends the autofilter at the last one.
+pub(crate) fn mark_data(item: &mut PrintItem) -> bool {
+    match item {
+        PrintItem::Text(t) => t.lines.first_mut().map(|line| line.data = true).is_some(),
+        PrintItem::Cell(_, inner) => mark_data(inner),
+        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => {
+            items.iter_mut().any(mark_data)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the text element `item` draws is part of a row of data ([`mark_data`]).
+pub(crate) fn is_data(item: &PrintItem) -> bool {
+    match item {
+        PrintItem::Text(t) => t.lines.first().is_some_and(|l| l.data),
+        PrintItem::Cell(_, inner) => is_data(inner),
+        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => items.iter().any(is_data),
+        _ => false,
+    }
 }
 
 /// The paragraph properties of the text element `item` draws (a [`PrintItem::Cell`] or what is

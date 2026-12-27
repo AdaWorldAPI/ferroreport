@@ -23,6 +23,10 @@ use std::sync::Arc;
 #[path = "book.rs"]
 mod book;
 pub(crate) use book::is_book;
+#[path = "groups.rs"]
+pub(crate) mod groups;
+#[path = "ordered.rs"]
+pub(crate) mod ordered;
 
 // ---------------------------------------------------------------------------------------------
 // Variables
@@ -54,14 +58,40 @@ struct VarState {
 fn add_values(a: &Value, b: &Value, class: JavaType) -> Value {
     match class {
         JavaType::Integer | JavaType::Short | JavaType::Byte => {
-            Value::Int((a.as_i64().unwrap_or(0) as i32).wrapping_add(b.as_i64().unwrap_or(0) as i32))
+            class.coerce(Value::Int(a.java_int().unwrap_or(0).wrapping_add(b.java_int().unwrap_or(0))))
         }
-        JavaType::Long | JavaType::BigInteger => Value::Long(a.as_i64().unwrap_or(0).wrapping_add(b.as_i64().unwrap_or(0))),
+        JavaType::Long => Value::Long(a.as_i64().unwrap_or(0).wrapping_add(b.as_i64().unwrap_or(0))),
+        // A BigInteger does not wrap.
+        JavaType::BigInteger => {
+            let sum = a.big_int().unwrap_or(0) + b.big_int().unwrap_or(0);
+            Value::from_big_int(sum).unwrap_or(Value::Decimal(if sum < 0 {
+                rust_decimal::Decimal::MIN
+            } else {
+                rust_decimal::Decimal::MAX
+            }))
+        }
         JavaType::Float => Value::Float(a.as_f64().unwrap_or(0.0) as f32 + b.as_f64().unwrap_or(0.0) as f32),
         JavaType::BigDecimal => {
             Value::Decimal(a.as_decimal().unwrap_or_default().saturating_add(b.as_decimal().unwrap_or_default()))
         }
         _ => Value::Double(a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0)),
+    }
+}
+
+/// The average of `count` values that add up to `sum`, in the variable's class: whole numbers
+/// divide as such (`JRLongAverageIncrementer`), so the digits of a large sum are not lost.
+fn average(sum: &Value, count: i64, class: JavaType) -> Value {
+    match class {
+        JavaType::BigDecimal => {
+            crate::value::jasper_divide(sum.as_decimal().unwrap_or_default(), rust_decimal::Decimal::from(count))
+                .map(Value::Decimal)
+                .unwrap_or(Value::Null)
+        }
+        JavaType::Integer | JavaType::Short | JavaType::Byte | JavaType::Long | JavaType::BigInteger if count != 0 => {
+            let whole = sum.big_int().unwrap_or(0) / i128::from(count);
+            class.coerce(Value::from_big_int(whole).unwrap_or_default())
+        }
+        _ => class.coerce(Value::Double(sum.as_f64().unwrap_or(0.0) / count as f64)),
     }
 }
 
@@ -124,17 +154,7 @@ fn update_var(st: &mut VarState, def: &VarDef, ev: Value) {
                 });
             }
             if let Some(s) = &st.sum {
-                st.value = match class {
-                    // Jasper divides with MathContext.DECIMAL64.
-                    JavaType::BigDecimal => crate::value::java_decimal_divide(
-                        s.as_decimal().unwrap_or_default(),
-                        rust_decimal::Decimal::from(st.count),
-                        16,
-                    )
-                    .map(Value::Decimal)
-                    .unwrap_or(Value::Null),
-                    _ => class.coerce(Value::Double(s.as_f64().unwrap_or(0.0) / st.count as f64)),
-                };
+                st.value = average(s, st.count, class);
             }
         }
         Calculation::Highest | Calculation::Lowest => {
@@ -248,6 +268,8 @@ pub type RowIter<'a> = Box<dyn Iterator<Item = Result<Record>> + 'a>;
 enum RowSource<'a> {
     Slice(std::slice::Iter<'a, Record>),
     Stream(RowIter<'a>),
+    /// Rows read already, and counted, in the order of the sort fields (see [`ordered`]).
+    Sorted(std::vec::IntoIter<Row<'a>>),
 }
 
 /// The rows of the report being filled. Only the current row and the one before it are
@@ -274,11 +296,14 @@ impl<'a> Rows<'a> {
         let next = match &mut self.source {
             RowSource::Slice(it) => it.next().map(|r| Ok(Row::Borrowed(r))),
             RowSource::Stream(it) => it.next().map(|r| r.map(Row::Owned)),
+            RowSource::Sorted(it) => it.next().map(Ok),
         };
         match next {
             Some(row) => {
                 let row = row?;
-                count_rows(images, 1)?;
+                if !matches!(self.source, RowSource::Sorted(_)) {
+                    count_rows(images, 1)?;
+                }
                 if !self.keep_all && self.seen.len() >= 2 {
                     self.seen.remove(0);
                 }
@@ -288,6 +313,12 @@ impl<'a> Rows<'a> {
             }
             None => Ok(false),
         }
+    }
+
+    /// Leaves the current row out: the one before it is current again.
+    fn take_back(&mut self) {
+        self.seen.pop();
+        self.count -= 1;
     }
 
     fn current(&self) -> Option<&Record> {
@@ -402,6 +433,13 @@ pub trait PageSink {
     /// The next page of the document.
     fn page(&mut self, page: PrintPage, fonts: &FontSet) -> Result<()>;
 
+    /// The next strip, `height` points tall, of the one page of a report filled without
+    /// pagination (see [`crate::pagination`]). Only the crate's own sinks are given strips.
+    #[doc(hidden)]
+    fn strip(&mut self, page: PrintPage, _height: f32, fonts: &FontSet) -> Result<()> {
+        self.page(page, fonts)
+    }
+
     /// A value computed after its page was delivered ("page 3 of 240"), drawn on top of
     /// page number `page` (from 0). Only called when [`PageSink::accepts_late`] is true.
     fn late(&mut self, _page: usize, _item: PrintItem, _fonts: &FontSet) -> Result<()> {
@@ -486,6 +524,8 @@ struct DeferredText {
     tag: Option<Tag>,
     /// What the text asks of the Office exports.
     hints: Option<Arc<crate::office::ElementHints>>,
+    /// The text is part of a row of data (see [`crate::print::mark_data`]).
+    data: bool,
     /// A text field with style property expressions evaluated with its value: the element (see
     /// [`later_style`]), whose background and borders are drawn then too, and which of the three
     /// this item draws.
@@ -524,8 +564,18 @@ struct Laid {
 struct BandLayout {
     height: f32,
     items: Vec<Laid>,
+    /// A page break or column break applied here (see [`Breaks`]): what is below it goes on the
+    /// next page or column. Laid out without a room to be cut at, the band is only measured: as
+    /// tall as it takes to reach the page's end, whatever is left of it.
     has_break: bool,
-    has_column_break: bool,
+    /// The break is a page break: the columns after this one stay empty.
+    page_break: bool,
+    /// There is a break here, or in a subreport, where breaks do not apply (see [`Breaks::on`]).
+    ignored_break: bool,
+    /// The band has elements that JasperReports does not remember having printed when it asks
+    /// them again whether they fit (see `asks_again`): a band that ends with only empty space
+    /// below the page's end then starts a new page all the same.
+    asks_again: bool,
     /// When the layout was cut at the available height: what still has to be printed, in the
     /// container's coordinates (not yet moved up), with expressions already evaluated.
     rest: Option<Vec<Element>>,
@@ -542,6 +592,26 @@ struct BandLayout {
     /// Laid out only to be measured, not to be printed: it is as tall as the layout, but the
     /// content of its subreports, tables and lists is left out.
     measured: bool,
+    /// A page of a subreport or table has been printed with nothing on it (all it had moved to the
+    /// next one with its group): the layout went on even where it has no items.
+    turned: bool,
+    /// The room the band needs to print here in one piece, when that is more than its height: a
+    /// group in one of its subreports does not start with less left under it
+    /// (`minHeightToStartNewPage`).
+    needs: f32,
+}
+
+impl BandLayout {
+    /// Whether nothing of the band went on this page.
+    fn stuck(&self) -> bool {
+        self.items.is_empty() && !self.turned
+    }
+
+    /// Whether all of the band goes in `space` points: it is not that tall, and no break ends
+    /// the page in it.
+    fn fits(&self, space: f32) -> bool {
+        !self.has_break && self.height.max(self.needs) <= space + 1e-3
+    }
 }
 
 /// A copy of `el` that will not be evaluated again: print conditions are dropped and a text
@@ -756,6 +826,24 @@ struct LayoutEnv<'a> {
     /// Laid out only to be measured: the content of subreports, tables and lists is left out
     /// (see [`BandLayout::measured`]).
     measure: bool,
+    /// What `<break>` elements do.
+    breaks: Breaks,
+}
+
+/// What the `<break>` elements of the band being laid out do (JRFillBreak.prepare): one takes
+/// all the room left below it, so that what is under it goes on the next page or column. At the
+/// top of a page (or of a column, for a column break), with nothing printed yet, it does nothing.
+#[derive(Debug, Clone, Copy, Default)]
+struct Breaks {
+    /// Breaks apply: not in headers and footers, nor in a report without pages.
+    on: bool,
+    /// No band of the body is on the page yet, or on the column.
+    page_top: bool,
+    column_top: bool,
+    /// What is being laid out is inside an element of the band (a frame), and whether an
+    /// element of the band is printed above that one.
+    nested: bool,
+    above: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -842,7 +930,7 @@ fn chart_over_run(
     images.depth -= 1;
     let mut out = Vec::new();
     let mut top = y;
-    for seg in filled?.0 {
+    for seg in filled?.segments {
         for item in seg.items {
             let mut item = item;
             translate(&mut item, x, top);
@@ -927,10 +1015,10 @@ fn hinted(
 ) -> Result<PrintItem> {
     let Some(hints) = hints else { return Ok(item) };
     let mut cell = hints.fixed.clone();
-    if let Some(e) = &hints.formula {
+    if let Some(e) = hints.formula() {
         cell.formula = match eval(e, scope, env)? {
             Value::Null => None,
-            v => crate::office::formula(&v.to_java_string()),
+            v => crate::office::evaluated(cell.formula.as_deref(), &v.to_java_string()),
         };
     }
     if let PrintItem::Cell(info, _) = &mut item {
@@ -1539,6 +1627,7 @@ fn plain_text_item(
             text: l.text,
             shaped,
             paragraph: None,
+            data: false,
         });
     }
     let f = &te.style.font;
@@ -1578,8 +1667,13 @@ fn open_mark(out: &mut Vec<Laid>, el: &Element, shape: Shape, boxed: Option<BoxS
         // A table is what its element says it is, whatever its content.
         tag: el.tag.or(matches!(el.kind, ElementKind::Table(_)).then_some(Tag::Table)),
     };
+    let frame = matches!(info.shape, Shape::Frame);
     out.push(Laid { item: PrintItem::Element(Arc::new(info)), deferred: None });
-    out.len() - 1
+    let mark = out.len() - 1;
+    if let Some(table) = el.hints.as_ref().filter(|_| frame).and_then(|h| h.table_mark()) {
+        out.push(Laid { item: table.item(x, y, w, h), deferred: None });
+    }
+    mark
 }
 
 /// Where an element's link leads, the anchor it is and its bookmark, evaluated now.
@@ -2032,8 +2126,14 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         }
     }
     let elements: Vec<&Element> = resolved.iter().map(|(c, _)| c.as_ref()).collect();
+    let breaks = le.breaks;
+    let at_top = breaks.on && (breaks.page_top || breaks.column_top);
+    // What an element that may hold breaks of its own (a frame, a subreport) needs to know.
+    let mut inside: Vec<Breaks> = vec![Breaks { nested: true, ..breaks }; elements.len()];
     let mut printed_values = Vec::new();
     let mut returns = Vec::new();
+    let mut ignored_break = false;
+    let mut needs: f32 = 0.0;
 
     // 1. Evaluate and measure every element at its own size.
     let mut measured = Vec::with_capacity(elements.len());
@@ -2063,6 +2163,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             icon_label: None,
             component_box: boxes[idx],
         };
+        if visible && at_top && !breaks.nested && matches!(el.kind, ElementKind::Frame { .. } | ElementKind::Subreport(_)) {
+            inside[idx].above = prints_above(idx, &elements, &resolved, le)?;
+        }
+        le.breaks = inside[idx];
         if visible {
             match &el.kind {
                 ElementKind::Text(te) => {
@@ -2142,7 +2246,8 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.children = Some(inner);
                 }
                 ElementKind::Subreport(sr) => {
-                    let (segments, values) = run_subreport(le, sr)?;
+                    let (segments, values, broken) = run_subreport(le, sr)?;
+                    ignored_break |= broken;
                     returns.extend(values);
                     m.new_h = el.height.max(Segment::flow_height(&segments));
                     m.blank = segments.is_empty();
@@ -2150,13 +2255,14 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 }
                 ElementKind::List(l) => {
                     let report = crate::table::list_report(l, el.width);
-                    let segments = run_dataset_report(le, &l.run, report, "list", false)?;
+                    let (segments, _) = run_dataset_report(le, &l.run, report, "list", false)?;
                     m.new_h = el.height.max(Segment::flow_height(&segments));
                     m.blank = segments.is_empty();
                     m.content = Some(segments);
                 }
                 ElementKind::Table(t) => {
-                    let (segments, columns_width) = run_table(le, t, el.width)?;
+                    let (segments, columns_width, broken) = run_table(le, t, el.width)?;
+                    ignored_break |= broken;
                     let padding = m.component_box.map_or(0.0, |b| b.vertical_padding());
                     if let Some(b) = &mut m.component_box {
                         b.width = b.width.max(columns_width + b.boxed.padding.left + b.boxed.padding.right);
@@ -2207,7 +2313,24 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 }
             }
         }
+        let inside = match &m.children {
+            Some(inner) => inner.needs,
+            None => m.content.as_ref().map_or(0.0, |c| page_needs(le.images, c)),
+        };
+        if m.visible && inside > 0.0 {
+            needs = needs.max(el.y + inside);
+            if avail.is_some_and(|a| el.y + inside > a + 1e-3) {
+                // It goes on on the next page although it is not that tall.
+                m.new_h = BROKEN_HEIGHT;
+            }
+        }
         measured.push(m);
+    }
+    le.breaks = breaks;
+    let broken_inside =
+        |m: &Measured| m.visible && (m.new_h >= BROKEN_HEIGHT || m.children.as_ref().is_some_and(|c| c.has_break));
+    if breaks.on && avail.is_none() && measured.iter().any(broken_inside) {
+        return Ok(BandLayout { height: f32::INFINITY, has_break: true, measured: true, ..Default::default() });
     }
 
     // 1b. isRemoveLineWhenBlank: blank elements print nothing; whether their space goes too is
@@ -2226,22 +2349,51 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     let mut new_y: Vec<f32> = ey.clone();
     let mut order: Vec<usize> = (0..elements.len()).collect();
     order.sort_by(|&a, &b| ey[a].partial_cmp(&ey[b]).unwrap_or(std::cmp::Ordering::Equal));
+    // The breaks that apply push down all that is under them, floating or not; what they push
+    // past the cut stays there.
+    let mut breaking = vec![false; elements.len()];
+    let mut pushed_out = vec![false; elements.len()];
+    let mut page_break = false;
+    // Whether something of the band is printed above the element at hand.
+    let mut printed = breaks.nested && breaks.above;
     for (pos, &i) in order.iter().enumerate() {
         let el = &elements[i];
-        if el.position_type != PositionType::Float {
-            continue;
-        }
         let mut shift: f32 = 0.0;
         for &j in &order[..pos] {
             let above = &elements[j];
-            let overlaps = above.x < el.x + el.width && el.x < above.x + above.width;
+            let overlaps = match breaking[j] {
+                true => el.position_type != PositionType::FixRelativeToBottom,
+                false => el.position_type == PositionType::Float && above.x < el.x + el.width && el.x < above.x + above.width,
+            };
             if ey[j] + above.height <= ey[i] + 1e-3 && overlaps && measured[j].visible {
                 let growth = new_y[j] + measured[j].new_h - (ey[j] + above.height);
                 shift = shift.max(growth);
+                pushed_out[i] |= breaking[j] || pushed_out[j];
             }
         }
         new_y[i] = ey[i] + shift.max(0.0);
+        if !breaks.on || !measured[i].visible {
+            continue;
+        }
+        let top = match el.kind {
+            ElementKind::Break => breaks.page_top,
+            ElementKind::ColumnBreak => breaks.column_top,
+            _ => {
+                printed |= !breaks.nested && avail.is_none_or(|a| new_y[i] + el.height <= a + 1e-3);
+                continue;
+            }
+        };
+        if (!top || printed) && avail.is_none_or(|a| new_y[i] + el.height <= a + 1e-3) {
+            let Some(a) = avail else {
+                return Ok(BandLayout { height: f32::INFINITY, has_break: true, measured: true, ..Default::default() });
+            };
+            measured[i].new_h = a - new_y[i];
+            breaking[i] = true;
+            page_break |= matches!(el.kind, ElementKind::Break);
+        }
+        printed |= !breaks.nested && avail.is_none_or(|a| new_y[i] + el.height <= a + 1e-3);
     }
+    let has_break = breaking.contains(&true);
 
     // 2b. Each blank element's range collapses when nothing else printed overlaps it where it
     // is now, after the elements above it have stretched and floated: what is below moves up,
@@ -2344,17 +2496,28 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         _ => full,
     };
     let growth = height - design_h;
-    // What JasperReports stretches ContainerBottom elements by: the container's height less
-    // its designed height, blank elements' space included.
-    let container_stretch = growth - removed;
-
     // 4. Emit primitives, cutting at `avail` when the content does not fit.
     let limit = match avail {
         Some(a) if full > a + 1e-3 => Some(a),
         _ => None,
     };
-    let mut out =
-        BandLayout { height: limit.unwrap_or(height), printed_values, returns, measured: le.measure, ..Default::default() };
+    // What elements stretch by with their container: where it is cut, only down to the cut, less
+    // the space they were designed with below them (JRFillElementContainer.prepareStretchHeight).
+    let stretch = limit.map_or(growth, |a| (a - design_h).min(growth));
+    // What JasperReports stretches ContainerBottom elements by: the container's height less
+    // its designed height, blank elements' space included.
+    let container_stretch = stretch - removed;
+    let mut out = BandLayout {
+        height: limit.unwrap_or(height),
+        printed_values,
+        returns,
+        measured: le.measure,
+        has_break,
+        page_break,
+        ignored_break,
+        needs,
+        ..Default::default()
+    };
     let mut rest: Vec<Element> = Vec::new();
     let mut reprint: Vec<Element> = Vec::new();
     // What an element leaves for the next page keeps its frame (a table or list with a box).
@@ -2380,7 +2543,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         let mut h = m.new_h;
         let mut y = new_y[i];
         match el.stretch_type {
-            StretchType::RelativeToBandHeight | StretchType::ContainerHeight => h = h.max(el.height + growth),
+            StretchType::RelativeToBandHeight | StretchType::ContainerHeight => h = h.max(el.height + stretch),
             // Keeps the distance from its bottom to the container's bottom it was designed with
             // (JRFillElement.stretchElementToContainer); ElementGroupBottom did so in 2c.
             StretchType::ContainerBottom if !groups[i].1 => {
@@ -2402,8 +2565,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         }
         let (x, w) = (el.x, el.width);
         let mut frame_split: Option<(BandLayout, BoxStyle)> = None;
+        le.breaks = inside[i];
+        out.asks_again |= asks_again(el);
         if let Some(a) = limit {
-            if y >= a - 1e-3 {
+            // What stays at the band's bottom waits for the page the band ends on.
+            let waits = has_break && el.position_type == PositionType::FixRelativeToBottom;
+            if y >= a - 1e-3 || pushed_out[i] || waits {
                 // Entirely below the cut: continues on the next page.
                 rest.push(freeze(el, m.text.take()));
                 continue;
@@ -2510,6 +2677,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let (top, bottom) = (boxed.padding.top, boxed.padding.bottom);
                         let design = (el.height - top - bottom).max(0.0);
                         let inner = layout_elements(le, children, design, Some(a - y - top - bottom))?;
+                        // Split because no page has more room, yet nothing in it fits: the next
+                        // page would be the same.
+                        let at_top = |rest: &Vec<Element>| rest.iter().any(|e| !is_placeholder(e) && e.y <= 1e-3);
+                        if le.split_tall && !inner.has_break && inner.stuck() && inner.rest.as_ref().is_some_and(at_top) {
+                            rest.push(freeze(el, None));
+                            continue;
+                        }
                         h = a - y;
                         // A frame split on a page with nothing else on it (one taller than the
                         // page) ends there once its children are all printed: the empty rest of
@@ -2599,7 +2773,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             continue;
                         }
                         let mut part: Vec<Segment> = segments.iter().map(|s| (*s).clone()).collect();
+                        // A page of a table filled page by page: its frame ends where it does.
+                        let printed = find_paged(le.images, &all).and_then(|p| p.heights.printed.get(content.from).copied());
+                        if let (Some(page), Some(printed)) = (part.first_mut(), printed) {
+                            page.height = printed;
+                        }
                         if let Some((_, footer)) = next {
+                            out.turned |= printed.is_some() && part.iter().all(|s| s.items.is_empty());
                             // One with page or column variables goes on with them starting over.
                             // The rest, with the page footers given since the last band printed,
                             // kept where it was filled.
@@ -2657,6 +2837,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 reprint.push(freeze(el, m.text.clone()));
             }
         }
+        if let Some(table) = el.hints.as_ref().filter(|_| matches!(el.kind, ElementKind::Text(_))).and_then(|h| h.table_mark()) {
+            out.items.push(Laid { item: table.item(x, y, w, h), deferred: None });
+        }
         if let Some(link) = &el.link {
             if let Some(info) = link_info(le, link, x, y, w, h)? {
                 out.items.push(Laid { item: PrintItem::Link(Arc::new(info)), deferred: None });
@@ -2682,6 +2865,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     auto: None,
                     tag: el.tag,
                     hints: el.hints.clone(),
+                    data: false,
                     styled: Some(Box::new(((**el).clone(), part))),
                 };
                 let (time, group) = match &te.content {
@@ -2740,6 +2924,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 auto: None,
                                 tag: el.tag,
                                 hints: el.hints.clone(),
+                                data: false,
                                 styled: later.then(|| Box::new(((**el).clone(), StyledPart::Text))),
                             }),
                         });
@@ -2845,7 +3030,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 };
                 if let Some(inner) = inner {
                     out.has_break |= inner.has_break;
-                    out.has_column_break |= inner.has_column_break;
+                    out.turned |= inner.turned;
+                    out.page_break |= inner.page_break;
+                    out.ignored_break |= inner.ignored_break;
+                    out.asks_again |= inner.asks_again;
                     out.settled.extend(inner.settled);
                     for mut laid in inner.items {
                         translate(&mut laid.item, dx, dy);
@@ -2957,6 +3145,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 auto: None,
                                 tag: None,
                                 hints: None,
+                                data: false,
                                 styled: None,
                             };
                             out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(later) });
@@ -3015,6 +3204,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             auto: None,
                             tag: None,
                             hints: None,
+                            data: false,
                             styled: None,
                         }),
                     });
@@ -3049,11 +3239,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     render_crosstab(le, &at, room.unwrap_or(f32::INFINITY), el, x, y, &mut out.items)?;
                 }
             }
-            ElementKind::Break => out.has_break = true,
-            ElementKind::ColumnBreak => out.has_column_break = true,
+            // Where breaks do not apply, whoever lays the band out is told that it has some.
+            ElementKind::Break | ElementKind::ColumnBreak => out.ignored_break |= !breaks.on,
             ElementKind::Unsupported(_) => {}
         }
     }
+    le.breaks = breaks;
     if let Some(last) = elements.len().checked_sub(1) {
         rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[last], &measured[last]);
     }
@@ -3090,6 +3281,50 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         out.rest = Some(rest);
     }
     Ok(out)
+}
+
+/// Content this tall has a page break in it: no page has room for it whole (see
+/// `Filler::unbounded_break`).
+const BROKEN_HEIGHT: f32 = 10_000_000.0;
+
+/// Whether an element of the band above `elements[idx]`, in JasperReports' order (from the top
+/// down), prints.
+fn prints_above(
+    idx: usize,
+    elements: &[&Element],
+    resolved: &[(std::borrow::Cow<Element>, Option<bool>)],
+    le: &LayoutEnv,
+) -> Result<bool> {
+    for (k, el) in elements.iter().enumerate() {
+        if el.y > elements[idx].y || (el.y == elements[idx].y && k >= idx) {
+            continue;
+        }
+        let prints = match (resolved[k].1, &el.print_when) {
+            (Some(visible), _) => visible,
+            (None, Some(e)) => condition(&eval(e, le.scope, le.env)?, le.env)?,
+            (None, None) => true,
+        };
+        if prints {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn is_break(el: &Element) -> bool {
+    matches!(el.kind, ElementKind::Break | ElementKind::ColumnBreak)
+}
+
+/// Whether JasperReports asks an element for room again where the band goes on, even when it is
+/// already printed: `JRFillSubreport`, `JRFillFrame` and `JRFillCrosstab` look at the room left
+/// before they look at whether they are done (their `prepare`).
+fn asks_again(el: &Element) -> bool {
+    match &el.kind {
+        ElementKind::Subreport(_) | ElementKind::Content { framed: false, .. } => el.height > 0.0,
+        ElementKind::Crosstab(_) | ElementKind::CrosstabRest(_) => el.height > 0.0,
+        ElementKind::Frame { boxed, .. } => el.height - boxed.padding.top - boxed.padding.bottom > 0.0,
+        _ => false,
+    }
 }
 
 /// Puts what a table or list with a box (`designed`, as it was read) leaves for the next page
@@ -3379,14 +3614,16 @@ fn count_run(le: &mut LayoutEnv, what: &str) -> Result<()> {
 type Returned = (String, Calculation, Value);
 
 /// Fills a subreport element: its content as segments, and its return values.
-fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Arc<Vec<Segment>>, Vec<Returned>)> {
+///
+/// Also whether it has a break that did not apply where it is printed.
+fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Shared, Vec<Returned>, bool)> {
     let location = match &sr.expr {
         Some(e) => eval(e, le.scope, le.env)?,
-        None => return Ok((Default::default(), Vec::new())),
+        None => return Ok((Default::default(), Vec::new(), false)),
     };
     let location = match location {
         Value::Str(s) => s,
-        Value::Null => return Ok((Default::default(), Vec::new())),
+        Value::Null => return Ok((Default::default(), Vec::new(), false)),
         other => return Err(Error::eval(format!("subreport expression returned {}", other.type_name()))),
     };
     if le.images.depth >= MAX_SUBREPORT_DEPTH {
@@ -3435,39 +3672,89 @@ fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Arc<Vec<S
     let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
 
     count_run(le, &location)?;
-    if fills_by_page(&report) {
-        // Filled a page at a time where it is cut: first as if all of it went on one page.
-        le.images.depth += 1;
-        let filled =
-            fill_paged(&report, &records, params.clone(), le.fonts, le.images, &env, Rooms { given: &[], then: f32::INFINITY });
-        le.images.depth -= 1;
-        let (segments, vars) = filled?;
-        let returns =
-            sr.returns.iter().map(|r| (r.to.clone(), r.calculation, vars.get(&r.from).cloned().unwrap_or(Value::Null))).collect();
-        let source =
-            Refill { report, records, params, locale: le.env.locale.clone(), now: le.env.now, alone: false, summary_only: false };
-        let content = Arc::new(segments);
-        keep_paged(le.images, &content, Paged { source: Arc::new(source), rooms: Vec::new(), then: None });
-        return Ok((content, returns));
+    let returned = |vars: &HashMap<String, Value>| -> Vec<Returned> {
+        sr.returns.iter().map(|r| (r.to.clone(), r.calculation, vars.get(&r.from).cloned().unwrap_or(Value::Null))).collect()
+    };
+    if fills_by_page(&report) || (le.breaks.on && turns_pages(&report)) {
+        let (content, vars) = fill_by_page(le, report, records, params)?;
+        return Ok((content, returned(&vars), false));
     }
     let summary_only = !refills(&report) && summary_alone_differs(&report);
-    let kept = (refills(&report) || summary_only).then(|| params.clone());
+    let first_cut = !refills(&report) && !summary_only;
+    let kept = params.clone();
     le.images.depth += 1;
     let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env, true);
     le.images.depth -= 1;
-    let (segments, vars, delayed) = filled?;
-    let returns =
-        sr.returns.iter().map(|r| (r.to.clone(), r.calculation, vars.get(&r.from).cloned().unwrap_or(Value::Null))).collect();
-    let source = kept.map(|params| Refill {
+    let Flowed { segments, vars, delayed, broken, .. } = filled?;
+    if broken && le.breaks.on {
+        // A subreport in it breaks the page: only a fill page by page follows that.
+        let (content, vars) = fill_by_page(le, report, records, kept)?;
+        return Ok((content, returned(&vars), false));
+    }
+    let source = Refill {
+        report,
+        records,
+        params: kept,
+        locale: le.env.locale.clone(),
+        now: le.env.now,
+        alone: true,
+        summary_only,
+        first_cut,
+    };
+    let delayed = if first_cut { Delayed::default() } else { delayed };
+    Ok((content(le.images, segments, Some(source), delayed), returned(&vars), broken))
+}
+
+/// Fills a subreport or table a page at a time (see [`fill_paged`]), first as if all of it went
+/// on one page: it is filled again where it is cut. Its content and final variables.
+fn fill_by_page(
+    le: &mut LayoutEnv,
+    report: Arc<Report>,
+    records: Vec<Record>,
+    params: HashMap<String, Value>,
+) -> Result<(Shared, HashMap<String, Value>)> {
+    let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
+    let breaks = le.breaks;
+    le.images.depth += 1;
+    let whole = Rooms { given: &[], then: f32::INFINITY, breaks };
+    let filled = fill_paged(&report, &records, params.clone(), le.fonts, le.images, &env, whole);
+    le.images.depth -= 1;
+    let (segments, heights, vars) = filled?;
+    let source = Refill {
         report,
         records,
         params,
         locale: le.env.locale.clone(),
         now: le.env.now,
-        alone: true,
-        summary_only,
-    });
-    Ok((content(le.images, segments, source, delayed), returns))
+        alone: false,
+        summary_only: false,
+        first_cut: false,
+    };
+    let content = Arc::new(segments);
+    let heights = Arc::new(heights);
+    keep_paged(le.images, &content, Paged { source: Arc::new(source), rooms: Vec::new(), then: None, breaks, heights });
+    Ok((content, vars))
+}
+
+/// Whether a subreport or table ends pages of its own accord, or prints something on each.
+fn turns_pages(report: &Report) -> bool {
+    has_breaks(report) || groups::ask_of_pages(report)
+}
+
+/// Whether a report has a `<break>` in its bands (one in its subreports shows when they are
+/// filled).
+fn has_breaks(report: &Report) -> bool {
+    any_element(report, &|e| is_break(e))
+}
+
+/// Whether an element of the report's bands, in frames too, is what `is` looks for.
+fn any_element(report: &Report, is: &dyn Fn(&Element) -> bool) -> bool {
+    fn any(elements: &[Element], is: &dyn Fn(&Element) -> bool) -> bool {
+        elements.iter().any(|e| is(e) || matches!(&e.kind, ElementKind::Frame { children, .. } if any(children, is)))
+    }
+    let r = report;
+    let groups = r.groups.iter().flat_map(|g| g.header.iter().chain(&g.footer));
+    [&r.title, &r.summary, &r.no_data].into_iter().flatten().chain(&r.detail).chain(groups).any(|b| any(&b.elements, is))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3620,8 +3907,11 @@ fn percentage(value: &Value, total: &Value, class: JavaType) -> Value {
             Value::Decimal(q.round_dp_with_strategy(scaled.scale(), rust_decimal::RoundingStrategy::MidpointAwayFromZero))
         }
         JavaType::Integer | JavaType::Short | JavaType::Byte | JavaType::Long | JavaType::BigInteger => {
-            let (v, t) = (value.as_i64().unwrap_or(0), total.as_i64().unwrap_or(1).max(1));
-            class.coerce(Value::Long(v.wrapping_mul(100) / t))
+            let (Some(v), Some(t)) = (value.big_int(), total.big_int().filter(|t| *t != 0)) else { return class.zero() };
+            match class {
+                JavaType::BigInteger => Value::from_big_int(v * 100 / t).unwrap_or_default(),
+                _ => class.coerce(Value::Long((v as i64).wrapping_mul(100).wrapping_div(t as i64))),
+            }
         }
         _ => class.coerce(Value::Double(100.0 * value.as_f64().unwrap_or(0.0) / total.as_f64().unwrap_or(1.0))),
     }
@@ -3647,7 +3937,7 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
             contents: Band { height: 0.0, split_type: SplitType::Stretch, print_when: None, elements: Vec::new() },
             across: None,
         };
-        let report = crate::table::list_report(&list, el.width);
+        let mut report = crate::table::list_report(&list, el.width);
         for (name, e) in &run.parameters {
             run_params.insert(name.clone(), eval(e, le.scope, le.env)?);
         }
@@ -3670,6 +3960,7 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         };
         // Read here rather than by a fill of their own: counted here.
         count_rows(le.images, records.len())?;
+        let records = ordered::ordered(le, &mut report, records, &run_params)?;
         // The subdataset's variables, when the crosstab reads them.
         if reads_variables(ct, &settings) {
             run_vars = Some(run_variables(le, &report, &records, run_params.clone())?);
@@ -3959,16 +4250,7 @@ fn merge_states(def: &VarDef, states: &[&VarState]) -> Option<VarState> {
                 }
             }
             out.value = match &out.sum {
-                Some(s) if out.count > 0 => match class {
-                    JavaType::BigDecimal => crate::value::java_decimal_divide(
-                        s.as_decimal().unwrap_or_default(),
-                        rust_decimal::Decimal::from(out.count),
-                        16,
-                    )
-                    .map(Value::Decimal)
-                    .unwrap_or(Value::Null),
-                    _ => class.coerce(Value::Double(s.as_f64().unwrap_or(0.0) / out.count as f64)),
-                },
+                Some(s) if out.count > 0 => average(s, out.count, class),
                 _ => Value::Null,
             };
         }
@@ -4116,6 +4398,7 @@ fn place_cell(
         split_tall: le.split_tall,
         fixed: le.fixed,
         measure: le.measure,
+        breaks: Breaks::default(),
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -4124,43 +4407,54 @@ fn place_cell(
 
 /// Fills a table component: the report Jasper builds from the printed columns, run like a
 /// subreport over the rows of the table's data source.
-/// Returns its content and the width of its printed columns.
-fn run_table(le: &mut LayoutEnv, t: &TableElement, width: f32) -> Result<(Arc<Vec<Segment>>, f32)> {
+/// Returns its content, the width of its printed columns and whether it has a break that did not
+/// apply where it is printed.
+fn run_table(le: &mut LayoutEnv, t: &TableElement, width: f32) -> Result<(Shared, f32, bool)> {
     let (scope, env) = (le.scope, le.env);
     let columns = crate::table::fill_columns(&t.columns, &mut |e| Ok(matches!(eval(e, scope, env)?, Value::Bool(true))))?;
     if columns.is_empty() {
-        return Ok((Default::default(), 0.0));
+        return Ok((Default::default(), 0.0, false));
     }
     let columns_width = columns.iter().map(|c| c.width).sum();
     let report = crate::table::report(t, &columns, width);
-    Ok((run_dataset_report(le, &t.run, report, "table", true)?, columns_width))
+    let (content, broken) = run_dataset_report(le, &t.run, report, "table", true)?;
+    Ok((content, columns_width, broken))
 }
 
 /// Fills a report built for a table or list over the rows of its dataset run. `paged`: its
 /// page and column variables start again at the page and column breaks of the report it is in,
 /// as in a table, which JasperReports fills as a subreport (a list's run on over them).
-fn run_dataset_report(le: &mut LayoutEnv, run: &DatasetRun, report: Report, what: &str, paged: bool) -> Result<Shared> {
+fn run_dataset_report(le: &mut LayoutEnv, run: &DatasetRun, report: Report, what: &str, paged: bool) -> Result<(Shared, bool)> {
     if le.images.depth >= MAX_SUBREPORT_DEPTH {
         return Err(Error::Unsupported(format!("{what}: nested more than {MAX_SUBREPORT_DEPTH} levels")));
     }
     let (params, records) = run_inputs(run, &report, le.scope, le.env, what, le.images)?;
     let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
     count_run(le, what)?;
-    let kept = (paged && refills(&report)).then(|| params.clone());
+    if paged && le.breaks.on && turns_pages(&report) {
+        return Ok((fill_by_page(le, Arc::new(report), records, params)?.0, false));
+    }
+    let kept = paged.then(|| params.clone());
     le.images.depth += 1;
-    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env, false);
+    let filled = fill_flow(&report, &records, params, le.fonts, le.images, &env, paged);
     le.images.depth -= 1;
-    let (segments, _, delayed) = filled?;
+    let Flowed { segments, delayed, broken, .. } = filled?;
+    if broken && paged && le.breaks.on {
+        return Ok((fill_by_page(le, Arc::new(report), records, kept.unwrap_or_default())?.0, false));
+    }
+    let first_cut = !refills(&report);
+    let delayed = if first_cut { Delayed::default() } else { delayed };
     let source = kept.map(|params| Refill {
         report: Arc::new(report),
         records,
         params,
         locale: le.env.locale.clone(),
         now: le.env.now,
-        alone: false,
+        alone: true,
         summary_only: false,
+        first_cut,
     });
-    Ok(content(le.images, segments, source, delayed))
+    Ok((content(le.images, segments, source, delayed), broken && paged))
 }
 
 /// Filled content as elements hold it.
@@ -4378,9 +4672,19 @@ fn rest_of(images: &mut ImageStore, content: &Shared) -> ContentRest {
     ContentRest::whole(content.clone())
 }
 
-/// A report filled without pagination: its bands as segments, its final variables, the page
-/// breaks it foresaw (see [`FlowBreaks`]) and its values evaluated later.
-type Flowed = (Vec<Segment>, HashMap<String, Value>, Vec<usize>, Delayed);
+/// A report filled without pagination.
+struct Flowed {
+    /// Its bands.
+    segments: Vec<Segment>,
+    /// Its final variables.
+    vars: HashMap<String, Value>,
+    /// The page breaks it foresaw (see [`FlowBreaks`]).
+    foreseen: Vec<usize>,
+    /// Its values evaluated later.
+    delayed: Delayed,
+    /// It has a `<break>`, which did nothing.
+    broken: bool,
+}
 
 /// Whether a subreport or table has variables that start again with each page or column, or
 /// texts or charts evaluated when the page or column ends, so that it is filled again where
@@ -4442,6 +4746,9 @@ pub(crate) struct Refill {
     /// variables, and only its summary's page changes with where the page breaks (see
     /// [`summary_alone_differs`]).
     summary_only: bool,
+    /// Kept only for its first cut (see [`first_page_alone`]): where else it is cut changes
+    /// nothing in it.
+    first_cut: bool,
 }
 
 /// Filled content that is filled again where it is cut (see [`Refill`]). `confirmed`: the cuts
@@ -4639,8 +4946,8 @@ fn refill(le: &mut LayoutEnv, source: &Refill, at: &[usize], room: Option<f32>) 
     );
     le.images.depth -= 1;
     le.images.rows_read = read;
-    let (segments, _, foreseen, delayed) = filled?;
-    Ok((segments, foreseen, Arc::new(delayed)))
+    let filled = filled?;
+    Ok((filled.segments, filled.foreseen, Arc::new(filled.delayed)))
 }
 
 /// Content filled again: its segments, the page breaks it foresaw and its values evaluated
@@ -4668,7 +4975,7 @@ fn last_rest(le: &mut LayoutEnv, content: &Shared) -> Result<Shared> {
         if paged.then.is_none() || rest.iter().nth(1).is_none() || rest.height() > le.report.page_height {
             return Ok(content.clone());
         }
-        return refill_paged(le, &paged.source, &paged.rooms, None);
+        return refill_paged(le, &paged, None, None);
     }
     let Some(r) = find_refill(le.images, content) else { return Ok(content.clone()) };
     if r.foreseen.is_empty() || rest_of(le.images, content).height() > le.report.page_height {
@@ -4691,9 +4998,15 @@ fn cut_index(all: &ContentRest, room: f32) -> usize {
     let mut bands = all.bands().peekable();
     let mut used = 0.0;
     let mut k = 0;
-    while let Some((s, _)) = bands.next() {
-        let footer_h =
-            if fits_whole { 0.0 } else { bands.peek().and_then(|&(_, f)| f).or(last_footer).map_or(0.0, |f| f.height) };
+    while let Some((s, own)) = bands.next() {
+        let next = bands.peek().and_then(|&(_, f)| f);
+        let footer_h = match (next, own) {
+            // The last column footers of a table, before its footer: room for the page footer is
+            // left under them too, as under any band of the body.
+            (Some(next), Some(own)) if next.height == 0.0 && own.height > 0.0 => own.height,
+            _ if fits_whole => 0.0,
+            _ => next.or(last_footer).map_or(0.0, |f| f.height),
+        };
         if used + s.height + footer_h > room + 1e-3 {
             break;
         }
@@ -4701,6 +5014,32 @@ fn cut_index(all: &ContentRest, room: f32) -> usize {
         k += 1;
     }
     k
+}
+
+/// Whether content that starts with `room` points has to be filled again a page at a time (see
+/// [`fill_paged`]): where the first page ends before its first row, among or right after its
+/// page and column headers, JasperReports prints there the headers that fit and the footers, and
+/// goes on on the next page; and a report that numbers its pages, or counts the rows on them,
+/// does so page by page.
+fn first_page_alone(content: &ContentRest, room: f32, report: &Report) -> bool {
+    if content.height() <= room + 1e-3 {
+        return false;
+    }
+    let k = cut_index(content, room);
+    let mut bands = content.bands().map(|(s, _)| s.header).skip(k.saturating_sub(1));
+    let before = if k == 0 { Some(true) } else { bands.next() };
+    let Some(next) = bands.next() else { return false };
+    let framed = report.page_header.is_some()
+        || report.column_header.is_some()
+        || report.column_footer.is_some()
+        || report.page_footer.is_some();
+    (framed && (next || before == Some(true))) || counts_pages(report)
+}
+
+/// Whether a report prints its page number or how many rows a page or column has.
+fn counts_pages(report: &Report) -> bool {
+    let read = format!("{report:?}");
+    ["PAGE_NUMBER", "PAGE_COUNT", "COLUMN_COUNT"].iter().any(|v| read.contains(&format!("Var(\"{v}\")")))
 }
 
 /// Cuts content to fit `room`, filling refilled content again where needed so that its page
@@ -4721,6 +5060,18 @@ fn settle_cut(le: &mut LayoutEnv, mut all: Shared, room: f32) -> Result<(Shared,
         let k = cut_index(&rest_of(le.images, &all), room);
         return Ok((all, k, None));
     };
+    if refill_of.base == 0
+        && refill_of.confirmed.is_empty()
+        && first_page_alone(&rest_of(le.images, &all), room, &refill_of.source.report)
+    {
+        let Refillable { source, .. } = refill_of;
+        let paged = Paged { source, rooms: Vec::new(), then: None, breaks: le.breaks, heights: Arc::default() };
+        return paged_cut(le, all, paged, room);
+    }
+    if refill_of.source.first_cut {
+        let k = cut_index(&rest_of(le.images, &all), room);
+        return Ok((all, k, None));
+    }
     let mut tries = 0;
     loop {
         let content = rest_of(le.images, &all);
@@ -4878,7 +5229,7 @@ pub(crate) fn resolve_params(
     params
         .entry("REPORT_TIME_ZONE".into())
         .or_insert_with(|| Value::str(crate::format::zone::report_default(report).unwrap_or("UTC")));
-    for p in &report.parameters {
+    for p in report.parameters.iter().filter(|p| !ordered::is_setting(&p.name)) {
         if let Some(v) = params.remove(&p.name) {
             params.insert(p.name.clone(), p.class.coerce(v));
             continue;
@@ -4952,6 +5303,9 @@ struct Filler<'a> {
     /// See [`LayoutEnv::frame_styles`].
     frame_styles: HashMap<String, StyledParts>,
     rows: Rows<'a>,
+    /// The dataset's `<filterExpression>` and `REPORT_MAX_COUNT` (see [`ordered`]).
+    filter: Option<&'a Expr>,
+    max_rows: Option<usize>,
     params: HashMap<String, Value>,
     fonts: &'a mut FontSet,
     images: &'a mut ImageStore,
@@ -4974,6 +5328,14 @@ struct Filler<'a> {
     page_has_content: bool,
     /// The title is on the current page, above its columns (see [`Filler::page_used`]).
     under_title: bool,
+    /// No group band, detail or summary has been printed on the current page, or column, yet
+    /// (JasperReports' `isFirstPageBand` and `isFirstColumnBand`): a break at the top does nothing.
+    first_on_page: bool,
+    first_on_column: bool,
+    /// `<break>` elements apply (see [`Filler::breaks`]).
+    breaks_apply: bool,
+    /// Subreport mode: a band has a break, which only a fill page by page follows.
+    broken: bool,
     pending: Vec<Pending>,
     /// Elements evaluated at the end of the report ("page X of Y"), kept apart so the
     /// checks made on every page and group do not walk them.
@@ -5012,6 +5374,21 @@ struct Filler<'a> {
     /// (`JRFillGroup.isFooterPrinted`): a page or column that ends between the two settles
     /// the texts evaluated with the group that ended.
     footer_printed: Vec<bool>,
+    /// Whether each group's header has printed since its last footer
+    /// (`JRFillGroup.isHeaderPrinted`): those a new page or column may print again.
+    header_printed: Vec<bool>,
+    /// No row and no group footer yet on the page and on the column, whatever headers there are
+    /// (JasperReports' `isNewPage` and `isNewColumn`): a group that starts one is there already.
+    new_page: bool,
+    new_column: bool,
+    /// A detail band of the current record has printed.
+    record_started: bool,
+    /// The last record is on the current page (`JRVerticalFiller.hasDetailOnPage`).
+    detail_on_page: bool,
+    /// The next page is number 1 (`isResetPageNumber`).
+    reset_page_number: bool,
+    /// The bands that may have to move to the next page (see [`groups`]).
+    kept: groups::Kept,
     /// The variables as the group footers left them, while the groups that ended start again,
     /// their headers print and the first record of the new ones: the values JasperReports
     /// ends a page with then (`JRExpression.EVALUATION_OLD`: a group's own variables keep
@@ -5051,10 +5428,31 @@ struct Filler<'a> {
     /// A subreport filled a page at a time (see [`fill_paged`]): its pages as tall as the room
     /// the report it is in gives it, its footers right below its content.
     sub: Option<SubPages>,
+    /// A report filled without pagination: the strips of its one page (see
+    /// [`crate::pagination`]).
+    strips: Option<Strips>,
+    /// The report has an Excel autofilter: the texts of its detail bands are marked as the rows
+    /// of data it filters.
+    filters: bool,
+}
+
+/// The page of a report filled without pagination, in strips: `Filler::pages` holds them, each
+/// with positions from its own top, so that they stay exact however long the page is.
+#[derive(Default)]
+struct Strips {
+    /// The heights of the strips in `Filler::pages`, but the last, still being filled.
+    heights: std::collections::VecDeque<f32>,
+    /// The height of the strips closed so far.
+    above: f64,
+    /// How tall the strip being filled has to be to look for its end again, when something in it
+    /// reached below the last place it could have ended.
+    wait: f32,
 }
 
 /// What a subreport filled a page at a time (see [`fill_paged`]) knows of its pages.
 struct SubPages {
+    /// The subreport's element is the first thing its report prints on the page it starts on.
+    at_top: bool,
     /// The height of each page, in order (the room the report it is in has for it there); the
     /// pages after them are `then` tall.
     rooms: Vec<f32>,
@@ -5065,6 +5463,8 @@ struct SubPages {
     footers_bottom: f32,
     /// How far down each page is printed.
     extents: Vec<f32>,
+    /// The room each page with no end needs (see [`PageHeights`]).
+    needs: Vec<f32>,
 }
 
 /// Subreport mode: where the report the content is in breaks the page (see [`FlowBreaks`]
@@ -5369,7 +5769,7 @@ impl<'a> Filler<'a> {
     /// allowed): their elements stretch only down to the band's bottom, texts are cut there, and
     /// what is pushed below it is not printed.
     fn layout_footer(&mut self, band: &Band, mode: Values) -> Result<Option<BandLayout>> {
-        self.layout_within(band, mode, Some(band.height), 0.0, true)
+        self.without_breaks(|f| f.layout_within(band, mode, Some(band.height), 0.0, true))
     }
 
     /// Lays out (with `lay`) a band that may already have been laid out for the same row, to
@@ -5412,6 +5812,7 @@ impl<'a> Filler<'a> {
                 return Ok(None);
             }
         }
+        let breaks = self.breaks();
         let mut le = LayoutEnv {
             fonts: self.fonts,
             frame_styles: &mut self.frame_styles,
@@ -5428,10 +5829,29 @@ impl<'a> Filler<'a> {
             split_tall: self.split_tall,
             fixed,
             measure: false,
+            breaks,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
         Ok(Some(layout))
+    }
+
+    /// What `<break>` elements do in the band about to be laid out: nothing in the page and
+    /// column headers and footers, where the report ignores pagination, and in subreport mode,
+    /// whose page never ends (see `Filler::broken`).
+    fn breaks(&self) -> Breaks {
+        let on = self.breaks_apply && self.flow.is_none() && self.report.page_height < crate::pagination::UNPAGED_HEIGHT;
+        // On a subreport's first page, whether its element is at the top of the report's page.
+        let page_top = self.first_on_page && self.sub.as_ref().is_none_or(|s| s.at_top || self.pages.len() > 1);
+        Breaks { on, page_top, column_top: self.first_on_column, ..Breaks::default() }
+    }
+
+    /// Lays out a band where `<break>` elements do nothing.
+    fn without_breaks<T>(&mut self, lay: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let applied = std::mem::replace(&mut self.breaks_apply, false);
+        let laid = lay(self);
+        self.breaks_apply = applied;
+        laid
     }
 
     /// Whether something is on the current page or column that the next one would not have
@@ -5468,7 +5888,7 @@ impl<'a> Filler<'a> {
     /// go on.
     fn layout_if_fits(&mut self, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
         let measured = self.lay_out_elems(elements, design_h, mode, None, true)?;
-        if measured.height <= space + 1e-3 {
+        if measured.fits(space) {
             return self.layout_elems(elements, design_h, mode, None);
         }
         Ok(measured)
@@ -5486,7 +5906,7 @@ impl<'a> Filler<'a> {
         if !full.measured {
             return Ok(full);
         }
-        self.once(charged, |f| f.layout_elems(elements, design_h, mode, None))
+        self.once(charged, |f| f.without_breaks(|f| f.layout_elems(elements, design_h, mode, None)))
     }
 
     fn lay_out_elems(
@@ -5509,6 +5929,7 @@ impl<'a> Filler<'a> {
             column_number: self.column as i32 + 1,
             master: None,
         };
+        let breaks = self.breaks();
         let mut le = LayoutEnv {
             fonts: self.fonts,
             frame_styles: &mut self.frame_styles,
@@ -5525,6 +5946,7 @@ impl<'a> Filler<'a> {
             split_tall: self.split_tall,
             fixed: false,
             measure,
+            breaks,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -5537,7 +5959,7 @@ impl<'a> Filler<'a> {
     /// never comes.
     fn cut(&mut self, charged: &mut usize, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
         let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)))?;
-        if !part.items.is_empty() || self.page_used() {
+        if !part.stuck() || self.page_used() {
             return Ok(part);
         }
         self.split_tall = true;
@@ -5590,6 +6012,7 @@ impl<'a> Filler<'a> {
     }
 
     fn emit(&mut self, layout: BandLayout, y: f32) {
+        self.broken |= layout.ignored_break && self.flow.is_some();
         for (key, value) in &layout.printed_values {
             self.repeated.insert(*key, value.clone());
         }
@@ -5803,22 +6226,104 @@ impl<'a> Filler<'a> {
             n += 1;
         }
         for page in self.pages.drain(..n) {
-            sink.page(page, self.fonts)?;
+            match &mut self.strips {
+                Some(s) => sink.strip(page, s.heights.pop_front().unwrap_or_default(), self.fonts)?,
+                None => sink.page(page, self.fonts)?,
+            }
         }
         self.page_base += n;
         Ok(())
     }
 
-    fn document(self) -> PrintDocument {
-        PrintDocument {
+    fn document(mut self) -> PrintDocument {
+        let mut doc = PrintDocument {
             name: self.report.name.clone(),
             page_width: self.report.page_width,
             page_height: self.report.page_height,
             landscape: self.report.landscape,
             pdf: self.report.pdf.clone(),
             office: self.report.office.clone(),
-            pages: self.pages,
+            pages: Vec::new(),
+        };
+        match self.close_strips() {
+            Some(height) => {
+                let heights = self.strips.map(|s| s.heights).unwrap_or_default();
+                doc.page_height = height;
+                doc.pages = crate::pagination::join(self.pages.into_iter().zip(heights));
+            }
+            None => doc.pages = self.pages,
         }
+        doc
+    }
+
+    /// Without pagination: starts a new strip of the page when the one being filled is tall
+    /// enough, right where the first element of `next`, the band about to be printed, starts.
+    /// An element starts there anyway, so the grid of a spreadsheet is cut in the same rows as
+    /// with the whole page at once.
+    fn next_strip(&mut self, next: &BandLayout) -> Result<()> {
+        use crate::pagination::{edges, STRIP_HEIGHT};
+        let Some(wait) = self.strips.as_ref().map(|s| s.wait) else { return Ok(()) };
+        if self.offset_y < STRIP_HEIGHT.max(wait) {
+            return Ok(());
+        }
+        // A sink that only draws needs no care: a drawing may go past the end of its strip.
+        let grid = !self.images.skip_cells;
+        let of = |l: &Laid| l.deferred.as_ref().map_or_else(|| edges(&l.item), |d| Some((d.y, d.y + d.h)));
+        let top = if grid { next.items.iter().filter_map(of).map(|(top, _)| top).fold(f32::INFINITY, f32::min) } else { 0.0 };
+        if !(top.is_finite() && top >= 0.0) {
+            return Ok(());
+        }
+        let at = self.offset_y + top;
+        let cut = (at + 1e-3).floor();
+        // Not where an edge would be rounded to another point, unless the strip is getting long.
+        if grid && at - cut > 2e-3 && self.offset_y < 4.0 * STRIP_HEIGHT {
+            return Ok(());
+        }
+        let local = self.pages.len() - 1;
+        let page = self.page_base + local;
+        let above = |bottom: f32| bottom <= at + 1e-3;
+        let clear = !grid
+            || self.pages[local].items.iter().filter_map(edges).all(|(_, b)| above(b))
+                && [&self.pending, &self.pending_final]
+                    .into_iter()
+                    .all(|list| list.iter().rev().take_while(|p| p.page >= page).all(|p| above(p.text.y + p.text.h)));
+        if !clear {
+            if let Some(s) = &mut self.strips {
+                s.wait = self.offset_y + STRIP_HEIGHT;
+            }
+            return Ok(());
+        }
+        if let Some(s) = &mut self.strips {
+            s.wait = 0.0;
+            s.heights.push_back(cut);
+            s.above += cut as f64;
+        }
+        self.flush_pages(false)?;
+        check_time(self.images)?;
+        self.pages.push(PrintPage::default());
+        self.offset_y -= cut;
+        Ok(())
+    }
+
+    /// Without pagination, at the end of the report: ends the last strip under what was
+    /// printed, with the bottom margin (JasperReports' `usedPageHeight`), and gives the height of
+    /// the page. `None` for a report with pages.
+    fn close_strips(&mut self) -> Option<f32> {
+        let margins = &self.report.margins;
+        let s = self.strips.as_mut()?;
+        let empty = margins.top + margins.bottom;
+        if self.page_base + self.pages.len() == 0 {
+            return Some(empty);
+        }
+        if s.heights.len() < self.pages.len() {
+            let mut last = self.offset_y + margins.bottom;
+            if s.above == 0.0 {
+                last = last.max(empty);
+            }
+            s.heights.push_back(last);
+            s.above += last as f64;
+        }
+        Some(s.above as f32)
     }
 
     fn page_footer_band(&self, last: bool) -> Option<&'a Band> {
@@ -5844,6 +6349,21 @@ impl<'a> Filler<'a> {
             Some(s) if self.column > 0 && !r.horizontal => limit.min(s.columns_bottom),
             _ => limit,
         }
+    }
+
+    /// The room for a band down to `limit`. In a subreport laid out as if all of it went on one
+    /// page (see `run_subreport`), a page never ends, but a break ends it: the page is then
+    /// taller than any page, and what the subreport is in fills it again for the room it has.
+    fn band_space(&mut self, limit: f32) -> f32 {
+        if limit.is_finite() {
+            return limit - self.offset_y;
+        }
+        let page = self.pages.len().saturating_sub(1);
+        if let Some(s) = &mut self.sub {
+            s.rooms.resize(page, f32::INFINITY);
+            s.rooms.push(BROKEN_HEIGHT);
+        }
+        BROKEN_HEIGHT - self.offset_y
     }
 
     /// Whether a band that does not fit an empty column goes on in the next one rather than
@@ -5875,6 +6395,11 @@ impl<'a> Filler<'a> {
             }
             return Ok(());
         }
+        if self.sub.is_some() && !self.pages.is_empty() && !self.page_height().is_finite() && self.breaks().on {
+            // In a subreport laid out as if all of it went on one page, a page that ends is taller
+            // than any: it is laid out again for the room it is given.
+            self.band_space(f32::INFINITY);
+        }
         self.flush_pages(false)?;
         self.limits.check_pages(self.page_base + self.pages.len() + 1)?;
         check_time(self.images)?;
@@ -5884,14 +6409,16 @@ impl<'a> Filler<'a> {
             s.footers_bottom = 0.0;
             s.extents.push(0.0);
         }
-        self.page_number += 1;
+        self.page_number = if std::mem::take(&mut self.reset_page_number) { 1 } else { self.page_number + 1 };
         self.column = 0;
         self.offset_y = self.report.margins.top;
         self.page_has_content = false;
         self.under_title = false;
+        self.first_on_page = true;
+        self.first_on_column = true;
         self.ended_old = true;
         self.footers_done = false;
-        if self.page_number > 1 {
+        if self.page_base + self.pages.len() > 1 {
             self.reset_where(|r| matches!(r, ResetType::Page | ResetType::Column))?;
             if self.split_carry {
                 self.carry_estimate(|r| matches!(r, ResetType::Page | ResetType::Column));
@@ -5916,23 +6443,21 @@ impl<'a> Filler<'a> {
         Ok(())
     }
 
-    fn print_band_at_offset(&mut self, band: &Band, mode: Values) -> Result<bool> {
-        let mut laid = self.layout(band, mode)?;
+    fn print_band_at_offset(&mut self, band: &Band, mode: Values) -> Result<()> {
+        let mut laid = self.without_breaks(|f| f.layout(band, mode))?;
         if let Some(height) = laid.as_ref().filter(|_| self.flow.is_some() && !self.flow_header).map(|l| l.height) {
             if self.flow_break(height, mode)? {
-                laid = self.layout(band, mode)?;
+                laid = self.without_breaks(|f| f.layout(band, mode))?;
             }
         }
         if let Some(l) = laid {
             let h = l.height;
-            let brk = l.has_break;
             let y = self.offset_y;
             self.emit(l, y);
             self.offset_y += h;
             self.ended_old = mode == Values::Old;
-            return Ok(brk);
         }
-        Ok(false)
+        Ok(())
     }
 
     /// Prints the title. A title taller than what is left of the page, down to its bottom
@@ -5943,7 +6468,7 @@ impl<'a> Filler<'a> {
         let Some(full) = self.once(&mut charged, |f| f.layout(band, Values::Committed))? else { return Ok(()) };
         self.ended_old = false;
         let limit = self.page_height() - self.report.margins.bottom;
-        if self.flow.is_some() || full.height <= limit - self.offset_y + 1e-3 {
+        if self.flow.is_some() || full.fits(limit - self.offset_y) {
             let (y, h) = (self.offset_y, full.height);
             self.emit(full, y);
             self.offset_y += h;
@@ -5954,13 +6479,15 @@ impl<'a> Filler<'a> {
         let mut design_h = band.height;
         let mut first = Some(full);
         loop {
-            let space = limit - self.offset_y;
+            let space = self.band_space(limit);
             let part = self.cut(&mut charged, &elements, design_h, Values::Committed, space)?;
-            if part.items.is_empty() {
+            if part.stuck() && !part.has_break {
                 // Nothing fits even on a new page: print it whole rather than loop forever.
-                let whole = match first.take() {
+                let whole = match first.take().filter(|l| !l.measured) {
                     Some(l) => l,
-                    None => self.once(&mut charged, |f| f.layout_elems(&elements, design_h, Values::Committed, None))?,
+                    None => self.once(&mut charged, |f| {
+                        f.without_breaks(|f| f.layout_elems(&elements, design_h, Values::Committed, None))
+                    })?,
                 };
                 let (y, h) = (self.offset_y, whole.height);
                 self.emit(whole, y);
@@ -5968,18 +6495,24 @@ impl<'a> Filler<'a> {
                 return Ok(());
             }
             first = None;
+            // After a break, the space left under it is enough to need another page
+            // (`title.willOverflow`).
+            let goes_on = part.has_break && part.rest.is_some();
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
             let (y, h) = (self.offset_y, part.height);
             self.emit(part, y);
             self.offset_y += h;
-            self.page_has_content = true;
             self.ended_old = false;
-            if rest.is_empty() {
+            if rest.is_empty() && !goes_on {
+                self.under_title = h > 0.0;
                 return Ok(());
             }
             self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), Values::Committed)?;
             self.new_page()?;
+            if rest.is_empty() {
+                return Ok(());
+            }
             elements = rest;
             let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
             design_h = (design_h - moved).max(0.0);
@@ -5988,11 +6521,11 @@ impl<'a> Filler<'a> {
 
     fn page_headers(&mut self) -> Result<()> {
         let r = self.report;
-        if self.moves_on_from_empty()
-            && r.page_header.as_ref().is_some_and(|ph| self.offset_y + ph.height > self.body_limit() + 1e-3)
-        {
-            // The first page of a subreport with no room for its page header: JasperReports
-            // prints nothing on it and goes on on the next one.
+        // Under a title, or on the first page of a subreport, there may be no room for them.
+        let may_move = self.moves_on_from_empty() || self.under_title;
+        if may_move && r.page_header.as_ref().is_some_and(|ph| self.offset_y + ph.height > self.body_limit() + 1e-3) {
+            // No room for the page header: JasperReports prints nothing more on the page and goes
+            // on on the next one.
             self.footers_done = true;
             self.new_page()?;
             return self.page_headers();
@@ -6003,13 +6536,16 @@ impl<'a> Filler<'a> {
         }
         self.column_top = self.offset_y;
         let no_room = self.report.column_header.as_ref().is_some_and(|ch| self.offset_y + ch.height > self.body_limit() + 1e-3);
-        if no_room && self.moves_on_from_empty() {
-            // The first page of a subreport with no room for its column header: JasperReports
-            // ends it there, with its page footer right below the page header.
+        if no_room && may_move {
+            // No room for the column header: JasperReports ends the page there, with its page
+            // footer (right below the page header in a subreport).
             self.flow_header = false;
             if let Some(pf) = self.page_footer_band(false) {
                 if let Some(l) = self.layout_footer(pf, Values::Committed)? {
-                    let y = self.offset_y;
+                    let y = match self.sub {
+                        Some(_) => self.offset_y,
+                        None => r.page_height - r.margins.bottom - pf.height,
+                    };
                     self.emit(l, y);
                 }
             }
@@ -6033,13 +6569,30 @@ impl<'a> Filler<'a> {
             self.column_header()?;
         }
         self.flow_header = false;
-        if self.page_number > 1 {
-            let limit = self.starting_group.unwrap_or(self.report.groups.len());
-            for gi in 0..limit {
-                if self.report.groups[gi].reprint_header_on_each_page && self.group_values[gi].is_some() {
-                    for b in &self.report.groups[gi].header {
-                        self.print_band_at_offset(b, self.reprint_mode)?;
-                    }
+        self.new_page = true;
+        self.detail_on_page = false;
+        self.reprint_group_headers(true)
+    }
+
+    /// Prints the headers of the groups that go on again, at the top of a new page (`page`) or
+    /// column: those of the groups that have started and not ended (`fillGroupHeadersReprint`).
+    fn reprint_group_headers(&mut self, page: bool) -> Result<()> {
+        let limit = self.starting_group.unwrap_or(self.report.groups.len());
+        for (gi, g) in self.report.groups.iter().enumerate().take(limit) {
+            if self.kept.header_moves(gi) {
+                break;
+            }
+            // Across the page there are no new columns (JRHorizontalFiller has only the first).
+            let each_column = !self.report.horizontal && self.kept.setting(gi).reprint_header_on_each_column;
+            let again = (page && g.reprint_header_on_each_page) || each_column;
+            // One that did not change with the last record counts as going on, even once its
+            // footer has printed at the end of the report (`hasChanged`).
+            let changed = self.rupture.map_or(self.rows.count <= 1, |from| gi >= from);
+            if again && (self.header_printed[gi] || !changed) {
+                for b in &g.header {
+                    self.print_band_at_offset(b, self.reprint_mode)?;
+                    // (JRVerticalFiller.fillGroupHeaderReprint.)
+                    self.first_on_column &= self.report.column_count <= 1;
                 }
             }
         }
@@ -6058,6 +6611,34 @@ impl<'a> Filler<'a> {
             // Subreport mode: footers follow the content.
             for band in [r.column_footer.as_ref(), footer].into_iter().flatten() {
                 if let Some(l) = self.layout_footer(band, mode)? {
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
+                }
+            }
+            return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
+        }
+        if self.strips.is_some() {
+            // Without pagination (`fillColumnFooter` and `fillPageFooter` with
+            // `ignorePagination`): the column footers right under the content, side by side in a
+            // report filled across, then the page footer.
+            self.end_row();
+            let mut h: f32 = 0.0;
+            if let Some(cf) = &r.column_footer {
+                for c in 0..if r.horizontal { r.column_count.max(1) } else { 1 } {
+                    self.column = c;
+                    if let Some(l) = self.layout_footer(cf, mode)? {
+                        h = h.max(l.height);
+                        self.in_column = true;
+                        self.emit(l, self.offset_y);
+                        self.in_column = false;
+                    }
+                }
+                self.column = 0;
+            }
+            self.offset_y += h;
+            if let Some(pf) = footer {
+                if let Some(l) = self.layout_footer(pf, mode)? {
                     let (y, h) = (self.offset_y, l.height);
                     self.emit(l, y);
                     self.offset_y += h;
@@ -6097,6 +6678,7 @@ impl<'a> Filler<'a> {
             self.in_column = false;
             r?;
         }
+        self.new_column = true;
         Ok(())
     }
 
@@ -6107,6 +6689,11 @@ impl<'a> Filler<'a> {
         if let Some(s) = &mut self.sub {
             s.columns_bottom = s.columns_bottom.max(self.offset_y);
         }
+        let limit = match &self.sub {
+            Some(s) => s.columns_bottom,
+            None => r.page_height - r.margins.bottom - page_footer_h - r.column_footer.as_ref().map_or(0.0, |b| b.height),
+        };
+        self.settle_footers(limit);
         if let Some(cf) = &r.column_footer {
             let y = match &self.sub {
                 // In a subreport, below the lowest point the columns reached on the page: a
@@ -6117,9 +6704,13 @@ impl<'a> Filler<'a> {
             };
             if let Some(l) = self.layout_footer(cf, mode)? {
                 let h = l.height;
+                let first = self.pages.last().map_or(0, |p| p.items.len());
                 self.in_column = true;
                 self.emit(l, y);
                 self.in_column = false;
+                if r.float_column_footer {
+                    self.float_footer(first, y);
+                }
                 if let Some(s) = &mut self.sub {
                     s.footers_bottom = s.footers_bottom.max(y + h);
                 }
@@ -6136,7 +6727,7 @@ impl<'a> Filler<'a> {
     /// [`Filler::column_break`], the column (and page) that ends taking the values `ended`,
     /// the new one `next` (JasperReports' `evalPrevPage` and `evalNextPage`).
     fn column_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
-        if self.flow.is_some() {
+        if self.flow.is_some() || self.strips.is_some() {
             return Ok(());
         }
         // Across the columns, a new column means a new page: the columns are one row.
@@ -6145,11 +6736,14 @@ impl<'a> Filler<'a> {
             return self.page_break_to(ended, next);
         }
         let pf_h = self.page_footer_band(false).map(|b| b.height).unwrap_or(0.0);
+        let mut moving = self.keep_until_here();
         self.column_footer(ended, pf_h)?;
         self.resolve_ended_groups(ended)?;
+        self.take_moving(&mut moving);
         self.column += 1;
         self.offset_y = self.column_top;
         self.page_has_content = false;
+        self.first_on_column = true;
         self.ended_old = true;
         self.reset_where(|r| matches!(r, ResetType::Column))?;
         if self.split_carry {
@@ -6160,7 +6754,15 @@ impl<'a> Filler<'a> {
                 self.apply_return(i, calculation, value);
             }
         }
-        self.column_header()
+        self.column_header()?;
+        self.reprint_mode = if next == Values::Old { Values::Old } else { Values::Committed };
+        self.in_column = true;
+        let printed = self.reprint_group_headers(false);
+        self.in_column = false;
+        self.reprint_mode = Values::Committed;
+        printed?;
+        self.put_moving(moving);
+        Ok(())
     }
 
     /// With `printOrder="Horizontal"`: the detail bands of the current record, in the next
@@ -6168,7 +6770,7 @@ impl<'a> Filler<'a> {
     /// them grow there (`JRHorizontalFiller.fillDetail` fills them with `fillFixedBand`): they
     /// are laid out as page footers are, see [`Filler::layout_footer`]. It also checks each
     /// band for room on its own: one that does not fit goes on at the top of the next page, in
-    /// the same column, the record's earlier bands staying where they are (and the record
+    /// the first column, the record's earlier bands staying where they are (and the record
     /// counted on the page it started on).
     fn print_detail_across(&mut self) -> Result<()> {
         let r = self.report;
@@ -6185,13 +6787,17 @@ impl<'a> Filler<'a> {
             None => (true, 0.0),
         };
         let mut started = false;
+        let mut page_break = false;
         self.in_column = true;
         for band in &r.detail {
             let avail = fixed.then_some(band.height);
             let Some(mut l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? else { continue };
+            if self.strips.is_some() && !started && self.column == 0 {
+                self.next_strip(&l)?;
+                (top, y) = (self.offset_y, self.offset_y);
+            }
             if fixed && (self.page_used() || self.moves_on_from_empty()) && y + band.height > self.body_limit() + 1e-3 {
                 self.in_column = false;
-                let column = self.column;
                 self.row = Some((top, height.max(y - top)));
                 self.end_row();
                 if started {
@@ -6200,10 +6806,11 @@ impl<'a> Filler<'a> {
                     self.split_carry = false;
                     broken?;
                 } else {
-                    self.page_break(Values::Committed)?;
+                    self.page_break_to(self.break_values(Values::Estimated), Values::Committed)?;
                 }
+                // The row starts again in the first column (JRHorizontalFiller.fillColumnHeaders).
                 self.in_column = true;
-                self.column = column;
+                self.column = 0;
                 (top, height) = (self.offset_y, 0.0);
                 self.row = Some((top, height));
                 y = top;
@@ -6212,16 +6819,31 @@ impl<'a> Filler<'a> {
                     None => continue,
                 }
             }
+            if !started {
+                self.keep_detail_from(y);
+            }
             // The next band goes below the designed height of this one, even when blank
             // lines were removed from it (fillFixedBand, which does not let it shrink).
             let h = if fixed { band.height } else { l.height };
-            self.emit(l, y);
+            page_break |= l.page_break;
+            self.emit_body(l, y, band);
             y += h;
+            self.keep_detail_to(y);
             started = true;
             self.page_has_content = true;
+            self.first_on_page = false;
+            self.first_on_column = false;
             self.ended_old = false;
         }
+        if page_break {
+            // What is under a break in a band that may not grow is not printed; the row ends
+            // there (JRFillBreak.prepare moves on to the last column).
+            self.column = r.column_count.max(1) - 1;
+        }
         self.in_column = false;
+        if started {
+            self.keep_row();
+        }
         self.row = Some((top, height.max(y - top)));
         self.column += 1;
         if self.column >= r.column_count.max(1) {
@@ -6249,12 +6871,14 @@ impl<'a> Filler<'a> {
     /// [`Filler::page_break`], the page that ends taking the values `ended`, the new one
     /// `next` (see [`Filler::column_break_to`]).
     fn page_break_to(&mut self, ended: Values, next: Values) -> Result<()> {
-        if self.flow.is_some() {
+        if self.flow.is_some() || self.strips.is_some() {
             return Ok(());
         }
         self.row = None;
+        let mut moving = self.keep_until_here();
         self.page_footers(false, ended)?;
         self.resolve_ended_groups(ended)?;
+        self.take_moving(&mut moving);
         // Group headers printed again on the new page show the groups being ended when the
         // break came in their footers.
         self.reprint_mode = if next == Values::Old { Values::Old } else { Values::Committed };
@@ -6265,55 +6889,72 @@ impl<'a> Filler<'a> {
         }
         let printed = self.page_headers();
         self.reprint_mode = Values::Committed;
-        printed
+        printed?;
+        self.put_moving(moving);
+        Ok(())
+    }
+
+    /// Puts (part of) a body band on the page. The texts of a detail band under an autofilter are
+    /// marked as rows of data, which it ends with.
+    fn emit_body(&mut self, mut layout: BandLayout, y: f32, band: &Band) {
+        if self.filters && self.report.detail.iter().any(|b| std::ptr::eq(b, band)) {
+            for laid in &mut layout.items {
+                match &mut laid.deferred {
+                    Some(d) => d.data = true,
+                    None => {
+                        crate::print::mark_data(&mut laid.item);
+                    }
+                }
+            }
+        }
+        self.emit(layout, y);
     }
 
     /// Prints a body band. When it does not fit, it either moves to the next page or, like
     /// JasperReports' default `splitType="Stretch"`, prints what fits and continues the rest
-    /// on the following pages.
-    fn print_body_band(&mut self, band: &Band, mode: Values) -> Result<()> {
+    /// on the following pages. Whether it prints at all.
+    fn print_body_band(&mut self, band: &Band, mode: Values) -> Result<bool> {
         self.in_column = true;
         let result = self.print_body_band_in_column(band, mode);
         self.in_column = false;
+        if matches!(result, Ok(true)) {
+            self.first_on_page = false;
+            self.first_on_column = false;
+        }
         result
     }
 
-    fn print_body_band_in_column(&mut self, band: &Band, mode: Values) -> Result<()> {
+    /// [`Filler::print_body_band`], once the column is known: whether the band prints.
+    fn print_body_band_in_column(&mut self, band: &Band, mode: Values) -> Result<bool> {
         let mut charged = 0;
-        let Some(mut first) = self.once(&mut charged, |f| f.layout(band, mode))? else { return Ok(()) };
+        let Some(mut first) = self.once(&mut charged, |f| f.layout(band, mode))? else { return Ok(false) };
         if self.flow.is_some() {
             self.flow_footer(mode)?;
             if self.flow_break(first.height, mode)? {
                 match self.once(&mut charged, |f| f.layout(band, mode))? {
                     Some(again) => first = again,
-                    None => return Ok(()),
+                    None => return Ok(false),
                 }
             }
         }
+        self.next_strip(&first)?;
         let mut elements: Vec<Element> = band.elements.clone();
         let mut design_h = band.height;
         let mut layout = Some(first);
+        let mut asks_again = false;
         loop {
             let space = self.body_limit() - self.offset_y;
             let full = match layout.take() {
                 Some(l) => l,
                 None => self.once(&mut charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?,
             };
-            if full.height <= space + 1e-3 {
-                let (y, h, brk, col_brk) = (self.offset_y, full.height, full.has_break, full.has_column_break);
-                self.emit(full, y);
+            if full.fits(space) {
+                let (y, h) = (self.offset_y, full.height);
+                self.emit_body(full, y, band);
                 self.offset_y += h;
                 self.page_has_content = true;
                 self.ended_old = mode == Values::Old;
-                if brk {
-                    self.in_column = false;
-                    self.page_break(mode)?;
-                } else if col_brk {
-                    self.in_column = false;
-                    self.column_break(mode)?;
-                }
-                self.in_column = true;
-                return Ok(());
+                return Ok(true);
             }
             // JasperReports moves the band to the next column or page when its break height does
             // not fit (a fresh page has more room only when something is above it here, or on
@@ -6326,39 +6967,55 @@ impl<'a> Filler<'a> {
                 _ => design_h,
             };
             let moves_on = self.moves_on_from_empty();
-            let may_split = !(((self.page_used() || moves_on) && need > space + 1e-3)
-                || ((self.page_has_content || moves_on) && band.split_type == SplitType::Prevent));
+            let no_room = (self.page_used() || moves_on) && need > space + 1e-3 && !self.kept.split_here;
+            let may_split = !(no_room
+                || ((self.page_has_content || moves_on) && band.split_type == SplitType::Prevent)
+                || self.kept.moves_whole());
             if !may_split {
                 self.in_column = false;
-                self.column_break_to(self.break_values(mode), mode)?;
+                self.band_moves_on(mode, no_room)?;
                 self.in_column = true;
                 continue;
             }
+            let limit = self.body_limit();
+            let space = self.band_space(limit);
             let part = self.cut(&mut charged, &elements, design_h, mode, space)?;
-            let rest = part.rest.clone().unwrap_or_default();
+            asks_again |= part.asks_again;
+            // JasperReports does not leave the page for the space left under a break, unless an
+            // element asks for room again (`JRVerticalFiller.fillColumnBand`).
+            // (A band taller than the page, which JasperReports refuses, leaves no empty page.)
+            let spills = part.rest.is_some() && asks_again && band.height <= limit - self.column_top + 1e-3;
+            let mut rest = part.rest.clone().unwrap_or_default();
+            if rest.iter().all(is_break) {
+                rest.clear();
+            }
             let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_used() {
+            if part.stuck() && !part.has_break && !self.page_used() {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
-                self.emit(full, y);
+                self.emit_body(full, y, band);
                 self.offset_y += h;
                 self.page_has_content = true;
                 self.ended_old = mode == Values::Old;
-                return Ok(());
+                return Ok(true);
             }
-            let breaks = part.has_break || part.has_column_break;
+            let ends_columns = part.page_break;
             let y = self.offset_y;
-            self.emit(part, y);
+            self.emit_body(part, y, band);
             self.offset_y = self.body_limit();
+            if ends_columns {
+                // The page ends in the last column, whose footer it prints (JRFillBreak.prepare).
+                self.column = self.report.column_count.max(1) - 1;
+            }
             self.page_has_content = true;
             self.ended_old = mode == Values::Old;
-            if rest.is_empty() && !breaks {
+            if rest.is_empty() && !spills {
                 // The band is finished: what was left of it was only design height (a band
                 // taller than the page whose last element is a split frame), and breaking
                 // here would leave an empty page behind. The page ends when what follows
                 // needs a new one, or at the end of the report.
-                return Ok(());
+                return Ok(true);
             }
             self.in_column = false;
             // Part of the band is on this page: its record counts in this page's footers,
@@ -6369,7 +7026,9 @@ impl<'a> Filler<'a> {
             moved?;
             self.in_column = true;
             if rest.is_empty() {
-                return Ok(());
+                // The band ends here, with nothing left to print: the page is its own all the same.
+                self.page_has_content = true;
+                return Ok(true);
             }
             elements = rest;
             let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
@@ -6406,6 +7065,24 @@ impl<'a> Filler<'a> {
             Values::Estimated => Values::Committed,
             m => m,
         }
+    }
+
+    /// Ends the column (or page) before a band printed with `mode`, which goes on the next one:
+    /// for want of `room` for its designed height, or because it would be split there. A
+    /// record's variables count it once its first detail band has found that room
+    /// (`JRVerticalFiller.fillDetail` and `fillColumnBand`): a page that ends after that counts
+    /// it, and when that band is the one that moves, the page it goes to counts it again.
+    fn band_moves_on(&mut self, mode: Values, room: bool) -> Result<()> {
+        let ended = match mode {
+            Values::Estimated if self.record_started || !(room || self.ended_old) => Values::Estimated,
+            // The last groups' footers (`fillGroupFooter`; their headers look for room before).
+            Values::Committed if room => Values::Committed,
+            _ => self.break_values(mode),
+        };
+        self.split_carry = self.record_started && mode == Values::Estimated;
+        let moved = self.column_break_to(ended, mode);
+        self.split_carry = false;
+        moved
     }
 
     fn resolve_pending(&mut self, pred: impl Fn(&DeferredText) -> bool, mode: Values) -> Result<()> {
@@ -6455,8 +7132,11 @@ impl<'a> Filler<'a> {
         self.held = false;
         let record = self.rows.record(mode);
         let vars = self.ctx_vars(mode).to_vec();
-        let total_pages = (self.page_base + self.pages.len()) as i32;
+        // The strips of a report without pagination are one page.
+        let one = self.strips.is_some();
+        let total_pages = if one { 1 } else { (self.page_base + self.pages.len()) as i32 };
         for p in ready {
+            let page = if one { 0 } else { p.page as i32 };
             let (record, vars) = match &p.text.auto {
                 Some(auto) => (auto.record.as_ref(), &auto.vars),
                 None => (record, &vars),
@@ -6471,12 +7151,11 @@ impl<'a> Filler<'a> {
                 column_number: self.column as i32 + 1,
                 // A subreport's pages are not the master's: its master values stay null.
                 master: (p.text.group.as_deref() == Some(MASTER_EVALUATION) && self.flow.is_none()).then(|| {
-                    book::master_pages(&self.params)
-                        .map_or((p.page as i32 + 1, total_pages), |(first, total)| (first + p.page as i32 + 1, total))
+                    book::master_pages(&self.params).map_or((page + 1, total_pages), |(first, total)| (first + page + 1, total))
                 }),
             };
             let d = &p.text;
-            let item = match &d.what {
+            let mut item = match &d.what {
                 Deferred::Text(_) if d.styled.is_some() => {
                     let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
                     if let Some(styled) = later_style(&el).cloned() {
@@ -6561,6 +7240,9 @@ impl<'a> Filler<'a> {
                     }
                 },
             };
+            if d.data {
+                crate::print::mark_data(&mut item);
+            }
             if p.page >= self.page_base {
                 self.pages[p.page - self.page_base].items[p.item] = item;
             } else if let Some(sink) = self.sink.as_deref_mut() {
@@ -6572,14 +7254,29 @@ impl<'a> Filler<'a> {
 
     fn group_footers(&mut self, from: usize, mode: Values) -> Result<()> {
         let r = self.report;
+        let orphans = self.orphan_level(from);
         for (gi, g) in r.groups.iter().enumerate().skip(from).rev() {
             self.increment_charts(|i| matches!(i, crate::chart::Increment::Group(n) if *n == g.name), mode)?;
-            for b in &g.footer {
-                self.print_body_band(b, mode)?;
+            // A table's last column footer goes only under its last rows.
+            let alone = self.sub.is_some() && g.name == crate::table::LAST_COLUMN_FOOTER && !self.detail_on_page;
+            if alone {
+                self.end_kept_group(gi);
+            } else if self.keeps_rows() {
+                self.print_kept_footer(gi, orphans, mode)?;
+            } else {
+                for b in &g.footer {
+                    self.print_body_band(b, mode)?;
+                }
             }
+            (self.new_page, self.new_column) = (false, false);
+            self.header_printed[gi] = false;
             self.footer_printed[gi] = true;
             let name = g.name.clone();
             self.resolve_pending(|t| t.time == EvaluationTime::Group && t.group.as_deref() == Some(name.as_str()), mode)?;
+        }
+        if self.keeps_rows() {
+            // The groups that end while there are rows end with the values of the one before.
+            self.end_kept_footers(mode != Values::Old);
         }
         Ok(())
     }
@@ -6588,34 +7285,45 @@ impl<'a> Filler<'a> {
         let r = self.report;
         for (gi, g) in r.groups.iter().enumerate().skip(from) {
             self.starting_group = Some(gi);
-            let header_h: f32 = g.header.iter().map(|b| b.height).sum();
-            let remaining = self.body_limit() - self.offset_y;
             let ended = self.break_values(Values::Committed);
-            // A new page or column for the group only after a band of the body (JasperReports'
-            // isNewPage and isNewColumn); for room, under the title too.
-            if self.page_has_content && g.start_new_page {
+            let resets = self.kept.setting(gi).reset_page_number;
+            // Not in a report that ignores pagination (JRBaseFiller.setIgnorePagination).
+            let paged = self.breaks().on;
+            if paged && (g.start_new_page || resets) && !self.new_page {
+                self.reset_page_number = resets;
                 self.page_break_to(ended, Values::Committed)?;
-            } else if (self.page_has_content && g.start_new_column)
-                || (self.page_used()
-                    && ((g.min_height_to_start_new_page > 0.0 && remaining < g.min_height_to_start_new_page)
-                        || remaining < header_h.min(1.0)))
-            {
+            } else if paged && g.start_new_column && !self.new_column {
                 self.column_break_to(ended, Values::Committed)?;
-            } else if let Some(first) = g.header.first() {
-                // The first band of the header that does not fit goes to the next page before
-                // the group starts (JRVerticalFiller.fillGroupHeader): that page ends with the
-                // group that ended.
-                if self.page_used()
-                    && break_height(first) > self.body_limit() - self.offset_y + 1e-3
-                    && self.band_prints(first, Values::Committed)?
-                {
-                    self.column_break_to(ended, Values::Committed)?;
+            }
+            let mut first = true;
+            for (i, b) in g.header.iter().enumerate() {
+                // A band of the header that does not fit goes to the next page before the group
+                // starts (JRVerticalFiller.fillGroupHeader): that page ends with the group that
+                // ended. So does the first when there is less room than the group asks for.
+                let prints = self.band_prints(b, Values::Committed)?;
+                if prints {
+                    let least = if first { g.min_height_to_start_new_page } else { 0.0 };
+                    if least > 0.0 && paged && self.page_used() {
+                        self.needs_room(least);
+                    }
+                    self.make_room(break_height(b).max(least), Values::Committed)?;
+                }
+                if i == 0 {
+                    self.footer_printed[gi] = false;
+                    self.keep_starts(gi);
+                }
+                self.keep_group(gi);
+                if prints {
+                    self.print_body_band(b, Values::Committed)?;
+                    first = false;
                 }
             }
-            self.footer_printed[gi] = false;
-            for b in &g.header {
-                self.print_body_band(b, Values::Committed)?;
+            if g.header.is_empty() {
+                self.keep_starts(gi);
+                self.keep_group(gi);
             }
+            self.footer_printed[gi] = false;
+            self.header_printed[gi] = true;
         }
         self.starting_group = None;
         Ok(())
@@ -6695,7 +7403,7 @@ impl<'a> Filler<'a> {
 
     fn run(&mut self) -> Result<()> {
         let r = self.report;
-        let no_data = !self.rows.advance(self.images)?;
+        let no_data = !self.first_row()?;
         if no_data {
             match r.when_no_data {
                 WhenNoData::NoPages => return Ok(()),
@@ -6706,7 +7414,7 @@ impl<'a> Filler<'a> {
                 WhenNoData::NoDataSection => {
                     self.new_page()?;
                     if let Some(b) = &r.no_data {
-                        self.print_band_at_offset(b, Values::Committed)?;
+                        self.print_title(b)?;
                     }
                     return Ok(());
                 }
@@ -6730,7 +7438,9 @@ impl<'a> Filler<'a> {
         while more {
             self.rupture = self.group_rupture()?;
             if let Some(gi) = self.rupture {
-                self.end_row();
+                if self.row_ends(gi, idx > 0)? {
+                    self.end_row();
+                }
                 if idx > 0 {
                     self.group_footers(gi, Values::Old)?;
                 }
@@ -6752,20 +7462,33 @@ impl<'a> Filler<'a> {
             if r.horizontal {
                 self.print_detail_across()?;
             } else {
-                for band in &r.detail {
-                    self.print_body_band(band, Values::Estimated)?;
+                if self.keeps_rows() {
+                    self.print_kept_detail()?;
+                } else {
+                    for band in &r.detail {
+                        self.record_started |= self.print_body_band(band, Values::Estimated)?;
+                    }
                 }
+                self.detail_on_page = self.record_started;
+                self.record_started = false;
             }
+            (self.new_page, self.new_column) = (false, false);
             self.changed_groups.clear();
             self.old_vars = None;
-            if let Some(est) = self.estimated.take() {
-                self.committed = est;
-            }
+            let before = self.estimated.take().map(|est| std::mem::replace(&mut self.committed, est));
             idx += 1;
             if idx % 256 == 0 {
                 check_time(self.images)?;
             }
-            more = self.rows.advance(self.images)?;
+            more = self.next_row()?;
+            // Nothing of the new record is printed yet: a page that ends now ends with the one
+            // before it (JRBaseFiller.next).
+            self.ended_old = true;
+            if !more {
+                // What a page that ends before anything of the last groups' footers is on it ends
+                // with: the values before the last record, as `next` leaves them.
+                self.old_vars = before;
+            }
         }
 
         // End of data: closing group footers see the last record.
@@ -6784,97 +7507,53 @@ impl<'a> Filler<'a> {
     /// Reads every row and calculates the variables with each, as [`Filler::run`] does, but
     /// prints nothing: the rows and variables a crosstab over a subdataset takes in.
     fn take_rows(&mut self) -> Result<()> {
-        if !self.rows.advance(self.images)? {
-            return Ok(());
-        }
-        self.reset_where(|_| true)?;
-        let mut idx = 0usize;
-        loop {
-            if let Some(gi) = self.group_rupture()? {
-                if idx > 0 {
-                    let groups: Vec<String> = self.report.groups[gi..].iter().map(|g| g.name.clone()).collect();
-                    self.reset_where(|rt| matches!(rt, ResetType::Group(g) if groups.contains(g)))?;
-                }
-            }
-            self.estimated = Some(self.calculate(&self.committed.clone())?);
+        let mut more = self.first_row()?;
+        while more {
+            self.calculate_row()?;
             self.take_row();
-            if let Some(est) = self.estimated.take() {
-                self.committed = est;
-            }
-            idx += 1;
-            if idx % 256 == 0 {
+            if self.rows.count % 256 == 0 {
                 check_time(self.images)?;
             }
-            if !self.rows.advance(self.images)? {
-                return Ok(());
-            }
+            more = self.next_row()?;
         }
+        Ok(())
     }
 
     fn finish(&mut self) -> Result<()> {
         let r = self.report;
         self.increment_charts(|i| *i == crate::chart::Increment::Report, Values::Committed)?;
-        // A subreport filled a page at a time (`sub`) has no fixed page height: its footers
-        // follow its content, so its summary is placed below.
-        if self.flow.is_none() && self.sub.is_none() && !r.horizontal {
+        // Without pagination the summary goes right under the content, as in a subreport.
+        if self.flow.is_none() && self.strips.is_none() {
             self.summary_paged()?;
             return self.resolve_pending(|_| true, Values::Committed);
         }
         match &r.summary {
             None => self.page_footers(true, Values::Committed)?,
+            // Subreport mode has one page, which never ends.
             Some(summary) => {
                 let mut charged = 0;
-                let layout = self.once(&mut charged, |f| f.layout(summary, Values::Committed))?;
-                let h = layout.as_ref().map(|l| l.height).unwrap_or(0.0);
-                let here = !r.summary_new_page && self.column == 0;
-                let break_height = break_height(summary);
-                match layout {
-                    Some(mut l) if here && self.offset_y + h <= self.body_limit() + 1e-3 => {
-                        if self.flow.is_some() {
-                            self.flow_footer(Values::Committed)?;
-                            let broke = self.flow_break(l.height, Values::Committed)?;
-                            if self.summary_alone {
-                                self.flow_page_start();
-                                if broke {
-                                    return self.flow_summary_alone(summary, &mut charged);
-                                }
-                            }
+                if let Some(mut l) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
+                    if self.flow.is_some() {
+                        self.flow_footer(Values::Committed)?;
+                        let broke = self.flow_break(l.height, Values::Committed)?;
+                        if self.summary_alone {
+                            self.flow_page_start();
                             if broke {
-                                if let Some(again) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
-                                    l = again;
-                                }
+                                return self.flow_summary_alone(summary, &mut charged);
                             }
                         }
-                        let (y, h) = (self.offset_y, l.height);
-                        self.emit(l, y);
-                        self.offset_y += h;
-                        self.page_footers(true, Values::Committed)?;
-                    }
-                    // It starts on this page and goes on over the next ones: what fits stays
-                    // here, as JasperReports does unless the band prevents splitting.
-                    Some(_)
-                        if here
-                            && summary.split_type != SplitType::Prevent
-                            && self.offset_y + break_height <= self.body_limit() + 1e-3 =>
-                    {
-                        self.split_summary(summary, &mut charged, true)?;
-                    }
-                    None if here && self.offset_y <= self.body_limit() + 1e-3 => self.page_footers(true, Values::Committed)?,
-                    layout => {
-                        self.page_footers(false, Values::Committed)?;
-                        self.new_page()?;
-                        if r.summary_with_page_header_and_footer {
-                            self.page_headers()?;
-                        } else {
-                            self.footers_done = true;
-                        }
-                        if layout.is_some() {
-                            self.split_summary(summary, &mut charged, false)?;
-                        } else if r.summary_with_page_header_and_footer {
-                            self.page_footers(true, Values::Committed)?;
+                        if broke {
+                            if let Some(again) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
+                                l = again;
+                            }
                         }
                     }
+                    self.next_strip(&l)?;
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
                 }
+                self.page_footers(true, Values::Committed)?;
             }
         }
         self.resolve_pending(|_| true, Values::Committed)
@@ -6888,7 +7567,12 @@ impl<'a> Filler<'a> {
         let local = self.pages.len() - 1;
         let at = self.pages[local].items.len();
         let y = self.offset_y;
+        let last_footer = self.report.last_page_footer.is_some();
         if let Some(marks) = &mut self.flow {
+            if last_footer {
+                // The page before ends with the last page footer, which is empty.
+                marks.push(FlowMark { y, height: 0.0, items: at..at, header: false, footer: true });
+            }
             marks.push(FlowMark { y, height: 0.0, items: at..at, header: true, footer: true });
         }
     }
@@ -6967,13 +7651,18 @@ impl<'a> Filler<'a> {
         let fits = |top: f32| break_height <= top - y + 1e-3;
         let here = !r.summary_new_page && self.column == 0;
         let bands = r.summary_with_page_header_and_footer;
-        let bottom = r.page_height - r.margins.bottom;
         let pf_h = if bands { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
         // The room for the summary on a page of its own.
-        let alone = |f: &Self| bottom - f.offset_y - pf_h;
+        let alone = |f: &Self| f.page_height() - r.margins.bottom - f.offset_y - pf_h;
         if r.last_page_footer.is_none() {
             if here && fits(body) {
-                let moved = if printed { self.summary_fill(&mut rest, body - y, true, charged)? } else { Some(false) };
+                let moved = if printed {
+                    // The groups' footers that go at the bottom take the room left.
+                    self.summary_under_footers(body);
+                    self.summary_fill(&mut rest, body - self.offset_y, true, charged)?
+                } else {
+                    Some(false)
+                };
                 self.summary_column_footer(false)?;
                 self.summary_page_footer(false)?;
                 // `None`: it does not fit and may not split, and starts on the next page.
@@ -6999,7 +7688,8 @@ impl<'a> Filler<'a> {
                     self.summary_column_footer(true)?;
                     self.summary_page_footer(true)?;
                 } else {
-                    match self.summary_fill(&mut rest, body - y, true, charged)? {
+                    self.summary_under_footers(body);
+                    match self.summary_fill(&mut rest, body - self.offset_y, true, charged)? {
                         None => {
                             self.summary_column_footer(false)?;
                             self.summary_page_footer(false)?;
@@ -7025,7 +7715,12 @@ impl<'a> Filler<'a> {
                 self.summary_overflow(&mut rest, over, false, charged)?;
             }
         } else if here && fits(last_body) {
-            let moved = if printed { self.summary_fill(&mut rest, last_body - y, true, charged)? } else { Some(false) };
+            let moved = if printed {
+                self.summary_under_footers(last_body);
+                self.summary_fill(&mut rest, last_body - self.offset_y, true, charged)?
+            } else {
+                Some(false)
+            };
             self.summary_column_footer(true)?;
             self.summary_page_footer(true)?;
             let over = match moved {
@@ -7046,6 +7741,8 @@ impl<'a> Filler<'a> {
                 self.summary_page_footer(true)?;
                 return Ok(());
             }
+            self.summary_under_footers(body);
+            let y = self.offset_y;
             let over = match self.summary_fill(&mut rest, body - y, true, charged)? {
                 None if y <= last_body + 1e-3 => {
                     self.summary_column_footer(true)?;
@@ -7106,7 +7803,10 @@ impl<'a> Filler<'a> {
     fn column_footer_top(&self, last: bool) -> f32 {
         let r = self.report;
         let footer = if last { r.last_page_footer.as_ref() } else { r.page_footer.as_ref() };
-        r.page_height - r.margins.bottom - footer.map_or(0.0, |b| b.height) - r.column_footer.as_ref().map_or(0.0, |b| b.height)
+        self.page_height()
+            - r.margins.bottom
+            - footer.map_or(0.0, |b| b.height)
+            - r.column_footer.as_ref().map_or(0.0, |b| b.height)
     }
 
     /// Prints what of the summary fits in `space` points under the current position
@@ -7120,7 +7820,7 @@ impl<'a> Filler<'a> {
         }
         let mode = Values::Committed;
         let full = self.once(charged, |f| f.layout_if_fits(&rest.elements, rest.design_h, mode, space))?;
-        if full.height <= space + 1e-3 {
+        if full.fits(space) {
             let (y, h) = (self.offset_y, full.height);
             self.emit(full, y);
             self.offset_y += h;
@@ -7131,8 +7831,9 @@ impl<'a> Filler<'a> {
         if may_move && rest.first && rest.prevent && self.page_has_content {
             return Ok(None);
         }
+        let space = if space.is_finite() { space } else { self.band_space(space) };
         let part = self.cut(charged, &rest.elements, rest.design_h, mode, space)?;
-        if part.items.is_empty() && !self.page_has_content {
+        if part.stuck() && !part.has_break && !self.page_has_content {
             // Nothing fits even on an empty page: print it whole rather than loop forever.
             let full = self.whole(charged, full, &rest.elements, rest.design_h, mode)?;
             let (y, h) = (self.offset_y, full.height);
@@ -7142,6 +7843,9 @@ impl<'a> Filler<'a> {
             rest.done = true;
             return Ok(Some(false));
         }
+        // Nothing below a break at the band's bottom, not even space: it does not go on.
+        let goes_on = part.rest.is_some();
+        let page_break = part.page_break;
         let mut next = part.rest.clone().unwrap_or_default();
         let keep_top = part.rest_reprints;
         let y = self.offset_y;
@@ -7149,13 +7853,16 @@ impl<'a> Filler<'a> {
         // A band that goes on takes all the room it was given.
         self.offset_y = y + space;
         self.page_has_content = true;
+        if page_break {
+            self.column = self.report.column_count.max(1) - 1;
+        }
         rest.first = false;
         let moved = if keep_top { 0.0 } else { move_to_top(&mut next) };
         rest.design_h = (rest.design_h - moved).max(0.0);
         // What was left was only design height: the next page has nothing of it.
         rest.done = next.is_empty();
         rest.elements = next;
-        Ok(Some(true))
+        Ok(Some(goes_on))
     }
 
     /// The column footer where the summary's page ends (fillColumnFooter): above the page
@@ -7163,9 +7870,22 @@ impl<'a> Filler<'a> {
     /// What follows goes under it.
     fn summary_column_footer(&mut self, last: bool) -> Result<()> {
         let r = self.report;
-        let top = if r.float_column_footer { self.offset_y } else { self.column_footer_top(last) };
+        let end = self.offset_y;
         let pf_h = self.page_footer_band(last).map_or(0.0, |b| b.height);
-        self.column_footer(Values::Committed, pf_h)?;
+        if r.horizontal {
+            for c in 0..r.column_count.max(1) {
+                self.column = c;
+                self.column_footer(Values::Committed, pf_h)?;
+            }
+            self.column = 0;
+        } else {
+            self.column_footer(Values::Committed, pf_h)?;
+        }
+        let top = match &self.sub {
+            _ if r.float_column_footer => end,
+            Some(s) => s.columns_bottom,
+            None => self.column_footer_top(last),
+        };
         self.offset_y = top + r.column_footer.as_ref().map_or(0.0, |b| b.height);
         Ok(())
     }
@@ -7182,7 +7902,14 @@ impl<'a> Filler<'a> {
         let r = self.report;
         if let Some(pf) = self.page_footer_band(last) {
             if let Some(l) = self.layout_footer(pf, mode)? {
-                self.emit(l, r.page_height - r.margins.bottom - pf.height);
+                let y = match &self.sub {
+                    // In a subreport, right below the column footers, or the summary on a page of
+                    // its own.
+                    Some(s) if s.columns_bottom > 0.0 => s.footers_bottom.max(s.columns_bottom),
+                    Some(_) => self.offset_y,
+                    None => r.page_height - r.margins.bottom - pf.height,
+                };
+                self.emit(l, y);
             }
         }
         self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode)
@@ -7225,16 +7952,17 @@ impl<'a> Filler<'a> {
     fn summary_overflow(&mut self, rest: &mut SummaryRest, mut over: bool, mut last: bool, charged: &mut usize) -> Result<()> {
         let r = self.report;
         let bands = r.summary_with_page_header_and_footer;
-        let bottom = r.page_height - r.margins.bottom;
         let pf_h = if bands { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
         while over {
             if bands {
                 self.summary_page_footer(last)?;
             }
             self.summary_page(bands)?;
+            let bottom = self.page_height() - r.margins.bottom;
             over = self.summary_fill(rest, bottom - self.offset_y - pf_h, false, charged)?.unwrap_or(true);
         }
         if bands {
+            let bottom = self.page_height() - r.margins.bottom;
             if self.offset_y > bottom - r.last_page_footer.as_ref().map_or(0.0, |b| b.height) + 1e-3 {
                 self.summary_page_footer(last)?;
                 self.summary_page(true)?;
@@ -7243,72 +7971,6 @@ impl<'a> Filler<'a> {
             self.summary_page_footer(last)?;
         }
         self.footers_done = true;
-        Ok(())
-    }
-
-    /// Prints a summary that may not fit the rest of the page, splitting it as JasperReports
-    /// does (`fillSummaryNoLastFooterSamePage`, `fillSummaryNoLastFooterNewPage` and
-    /// `fillSummaryOverflow`): what fits on this page, then the rest on new pages, its tables,
-    /// lists, subreports and texts going on where they stopped. `first` is when it starts on the
-    /// page the report's body ended on, which keeps its page footer; the pages of the summary
-    /// alone have the page header and footer only with `isSummaryWithPageHeaderAndFooter`.
-    fn split_summary(&mut self, summary: &Band, charged: &mut usize, first: bool) -> Result<()> {
-        let r = self.report;
-        let mode = Values::Committed;
-        let mut elements = summary.elements.clone();
-        let mut design_h = summary.height;
-        let mut first = first;
-        loop {
-            let limit = if first {
-                self.body_limit()
-            } else {
-                let pf =
-                    if r.summary_with_page_header_and_footer { r.page_footer.as_ref().map_or(0.0, |b| b.height) } else { 0.0 };
-                self.page_height() - r.margins.bottom - pf
-            };
-            let space = limit - self.offset_y;
-            let full = self.once(charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?;
-            if full.height <= space + 1e-3 {
-                let (y, h) = (self.offset_y, full.height);
-                self.emit(full, y);
-                self.offset_y += h;
-                self.page_has_content = true;
-                break;
-            }
-            let part = self.cut(charged, &elements, design_h, mode, space)?;
-            let rest = part.rest.clone().unwrap_or_default();
-            let keep_top = part.rest_reprints;
-            if part.items.is_empty() && !self.page_used() {
-                // Nothing fits even on an empty page: print it whole rather than loop forever.
-                let full = self.whole(charged, full, &elements, design_h, mode)?;
-                let (y, h) = (self.offset_y, full.height);
-                self.emit(full, y);
-                self.offset_y += h;
-                break;
-            }
-            let y = self.offset_y;
-            self.emit(part, y);
-            self.page_has_content = true;
-            if first || r.summary_with_page_header_and_footer {
-                self.page_footers(false, mode)?;
-            }
-            self.new_page()?;
-            if r.summary_with_page_header_and_footer {
-                self.page_headers()?;
-            } else {
-                self.footers_done = true;
-            }
-            first = false;
-            if rest.is_empty() {
-                break;
-            }
-            elements = rest;
-            let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
-            design_h = (design_h - moved).max(0.0);
-        }
-        if first || r.summary_with_page_header_and_footer {
-            self.page_footers(true, mode)?;
-        }
         Ok(())
     }
 }
@@ -7434,8 +8096,81 @@ pub fn fill_to(
     Ok(FillStats { pages: filler.page_base, rows: filler.rows.count })
 }
 
-/// Fills a subreport without pagination: its bands as segments, its final variables and its
-/// values evaluated later.
+/// Fills a report that ignores pagination: one page as tall as its content, handed to `sink` in
+/// strips (see [`crate::pagination`]) so that memory stays flat however long it is. Gives what was
+/// filled and the height of the page.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fill_unpaged_to(
+    report: &Report,
+    rows: RowIter,
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    limits: Limits,
+    sink: &mut dyn PageSink,
+) -> Result<(FillStats, f32)> {
+    images.runs = 0;
+    images.rows_read = 0;
+    fonts.clear_paragraphs();
+    images.skip_cells = !sink.wants_cells();
+    images.deadline = limits.deadline();
+    let open = crate::pagination::unpaged(report);
+    let mut filler = new_filler(&open, Rows::new(rows, &open), params, fonts, images, env)?;
+    filler.limits = limits;
+    filler.strips = Some(Strips::default());
+    filler.sink = Some(sink);
+    filler.run()?;
+    let height = filler.close_strips().unwrap_or_default();
+    filler.flush_pages(true)?;
+    Ok((FillStats { pages: filler.page_base.min(1), rows: filler.rows.count }, height))
+}
+
+/// Like [`fill_slice`], for a report that ignores pagination: a document of one page.
+pub(crate) fn fill_unpaged(
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+    fonts: &mut FontSet,
+    images: &mut ImageStore,
+    env: &EvalEnv,
+    limits: Limits,
+) -> Result<PrintDocument> {
+    images.runs = 0;
+    images.rows_read = 0;
+    fonts.clear_paragraphs();
+    images.skip_cells = false;
+    images.deadline = limits.deadline();
+    let open = crate::pagination::unpaged(report);
+    let mut filler = new_filler(&open, Rows::from_slice(records, &open), params, fonts, images, env)?;
+    filler.limits = limits;
+    filler.strips = Some(Strips::default());
+    filler.run()?;
+    Ok(filler.document())
+}
+
+/// Whether an element of a band of `report` starts an Excel autofilter
+/// ([`crate::office::XLS_AUTO_FILTER`]).
+fn has_filter(report: &Report) -> bool {
+    use crate::office::FilterEdge;
+    fn any(elements: &[Element]) -> bool {
+        elements.iter().any(|e| {
+            let edge = e.hints.as_ref().and_then(|h| h.fixed.auto_filter);
+            matches!(edge, Some(FilterEdge::Start | FilterEdge::Both))
+                || matches!(&e.kind, ElementKind::Frame { children, .. } if any(children))
+        })
+    }
+    let r = report;
+    [&r.title, &r.page_header, &r.column_header]
+        .into_iter()
+        .flatten()
+        .chain(r.groups.iter().flat_map(|g| &g.header))
+        .chain(&r.detail)
+        .any(|b| any(&b.elements))
+}
+
+/// Fills a subreport without pagination: its bands as segments, its final variables, its values
+/// evaluated later and whether it has a break.
 fn fill_flow(
     report: &Report,
     records: &[Record],
@@ -7444,10 +8179,9 @@ fn fill_flow(
     images: &mut ImageStore,
     env: &EvalEnv,
     alone: bool,
-) -> Result<(Vec<Segment>, HashMap<String, Value>, Delayed)> {
+) -> Result<Flowed> {
     let breaks = FlowBreaks { alone, ..FlowBreaks::default() };
-    let (segments, vars, _, delayed) = fill_flow_at(report, records, params, fonts, images, env, &breaks)?;
-    Ok((segments, vars, delayed))
+    fill_flow_at(report, records, params, fonts, images, env, &breaks)
 }
 
 /// Fills a subreport without pagination, its page and column variables starting again where
@@ -7498,7 +8232,9 @@ fn fill_flow_inner(
     filler.flow_footers =
         !report.horizontal && [&report.column_footer, &report.page_footer].into_iter().flatten().any(|b| !fixed_band(b));
     // JasperReports' fillSummaryNoLastFooterNewPage, in a subreport filled a page at a time.
-    filler.summary_alone = breaks.alone && !report.horizontal && report.last_page_footer.is_none();
+    // A table with column footers has an empty last page footer (see `crate::table::report`).
+    let last_footer = report.last_page_footer.as_ref().is_none_or(|b| b.height == 0.0 && b.elements.is_empty());
+    filler.summary_alone = breaks.alone && !report.horizontal && last_footer;
     filler.row_heights = row_heights;
     // The content starts with its top margin, when it has one, as a segment of its own.
     let top = usize::from(report.margins.top > 0.0);
@@ -7508,6 +8244,7 @@ fn fill_flow_inner(
     filler.run()?;
     let foreseen = filler.paging.foreseen.iter().map(|b| b + top).collect();
     let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
+    let broken = filler.broken;
     let marks = filler.flow.take().unwrap_or_default();
     let mut delayed_at = std::mem::take(&mut filler.paging.delayed);
     delayed_at.sort_unstable();
@@ -7576,7 +8313,7 @@ fn fill_flow_inner(
             })
             .collect();
     }
-    Ok((segments, vars, foreseen, delayed))
+    Ok(Flowed { segments, vars, foreseen, delayed, broken })
 }
 
 /// Whether a subreport is filled a page at a time, as the report it is in gives it room, rather
@@ -7593,6 +8330,28 @@ fn fills_by_page(report: &Report) -> bool {
 struct Rooms<'r> {
     given: &'r [f32],
     then: f32,
+    /// What breaks do where the subreport starts (see [`Breaks`]).
+    breaks: Breaks,
+}
+
+/// The pages of a report filled a page at a time, how far down each is printed, and its final
+/// variables.
+type PagedFill = (Vec<Segment>, PageHeights, HashMap<String, Value>);
+
+/// Of each page of content filled a page at a time: how far down it is printed, whatever room it
+/// has, and, where it was given no end, the room it needs not to end before its last band (see
+/// [`BandLayout::needs`]).
+#[derive(Debug, Clone, Default)]
+struct PageHeights {
+    printed: Vec<f32>,
+    needs: Vec<f32>,
+}
+
+/// The room the page of `content` that is printed next needs, when it needs more than it takes.
+fn page_needs(images: &mut ImageStore, content: &Shared) -> f32 {
+    let Some(paged) = find_paged(images, content) else { return 0.0 };
+    let from = rest_of(images, content).from;
+    paged.heights.needs.get(from).copied().unwrap_or(0.0)
 }
 
 /// Fills a subreport a page at a time, as JasperReports does at its master's page breaks, each
@@ -7607,7 +8366,7 @@ fn fill_paged(
     images: &mut ImageStore,
     env: &EvalEnv,
     rooms: Rooms,
-) -> Result<(Vec<Segment>, HashMap<String, Value>)> {
+) -> Result<PagedFill> {
     let outer = fonts.set_hyphenation(None);
     let filled = fill_paged_inner(report, records, params, fonts, images, env, rooms);
     fonts.restore_hyphenation(outer);
@@ -7623,33 +8382,36 @@ fn fill_paged_inner(
     images: &mut ImageStore,
     env: &EvalEnv,
     rooms: Rooms,
-) -> Result<(Vec<Segment>, HashMap<String, Value>)> {
+) -> Result<PagedFill> {
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
+    filler.breaks_apply = rooms.breaks.on;
     filler.sub = Some(SubPages {
+        at_top: rooms.breaks.page_top && !rooms.breaks.above,
         rooms: rooms.given.to_vec(),
         then: rooms.then,
         columns_bottom: 0.0,
         footers_bottom: 0.0,
         extents: Vec::new(),
+        needs: Vec::new(),
     });
     filler.run()?;
     let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
     let pages = std::mem::take(&mut filler.pages);
     let Some(sub) = filler.sub.take().filter(|_| pages.iter().any(|p| !p.items.is_empty())) else {
-        return Ok((Vec::new(), vars));
+        return Ok((Vec::new(), PageHeights::default(), vars));
     };
     let n = pages.len();
+    let printed: Vec<f32> = (0..n).map(|i| sub.extents.get(i).copied().unwrap_or(0.0) + report.margins.bottom).collect();
     let segments = pages
         .into_iter()
         .enumerate()
         .map(|(i, page)| {
             let room = sub.rooms.get(i).copied().unwrap_or(sub.then);
-            let printed = sub.extents.get(i).copied().unwrap_or(0.0) + report.margins.bottom;
-            let height = if i + 1 < n && room.is_finite() { room } else { printed };
+            let height = if (i + 1 < n && room.is_finite()) || room == BROKEN_HEIGHT { room } else { printed[i] };
             Segment { height, items: page.items, header: false, footer: false }
         })
         .collect();
-    Ok((segments, vars))
+    Ok((segments, PageHeights { printed, needs: sub.needs }, vars))
 }
 
 /// Content filled a page at a time (see [`fill_paged`]): the pages from index `rooms.len()` on
@@ -7660,6 +8422,9 @@ pub(crate) struct Paged {
     source: Arc<Refill>,
     rooms: Vec<f32>,
     then: Option<f32>,
+    /// What breaks do where it starts.
+    breaks: Breaks,
+    heights: Arc<PageHeights>,
 }
 
 /// Remembers how `content`, filled a page at a time, is filled again, for as long as it is in use.
@@ -7677,20 +8442,26 @@ fn find_paged(images: &mut ImageStore, content: &Shared) -> Option<Paged> {
     images.paged.iter().find(|(kept, _)| std::ptr::eq(kept.as_ptr(), Arc::as_ptr(content))).map(|(_, p)| p.clone())
 }
 
-/// Fills content filled a page at a time again, its first pages `rooms` tall, the next ones
-/// `then`: its pages after `rooms`, kept with how they were filled.
-fn refill_paged(le: &mut LayoutEnv, source: &Arc<Refill>, rooms: &[f32], then: Option<f32>) -> Result<Shared> {
+/// Fills content filled a page at a time again, its first pages `rooms` tall, the one after them
+/// `first` when given, the next ones `then`: its pages after `rooms`, kept with how they were
+/// filled.
+fn refill_paged(le: &mut LayoutEnv, paged: &Paged, first: Option<f32>, then: Option<f32>) -> Result<Shared> {
+    let Paged { source, rooms, breaks, .. } = paged;
+    let given: Vec<f32> = rooms.iter().copied().chain(first).collect();
     let env = EvalEnv { locale: &source.locale, groovy: source.report.language == Language::Groovy, now: source.now };
     count_run(le, &source.report.name)?;
     let read = le.images.rows_read;
     le.images.depth += 1;
-    let given = Rooms { given: rooms, then: then.unwrap_or(f32::INFINITY) };
+    let given = Rooms { given: &given, then: then.unwrap_or(f32::INFINITY), breaks: *breaks };
     let filled = fill_paged(&source.report, &source.records, source.params.clone(), le.fonts, le.images, &env, given);
     le.images.depth -= 1;
     le.images.rows_read = read;
-    let (mut pages, _) = filled?;
-    let pages = Arc::new(pages.split_off(rooms.len().min(pages.len())));
-    keep_paged(le.images, &pages, Paged { source: source.clone(), rooms: rooms.to_vec(), then });
+    let (mut pages, mut heights, _) = filled?;
+    let done = rooms.len().min(pages.len());
+    let pages = Arc::new(pages.split_off(done));
+    heights.printed = heights.printed.split_off(done);
+    heights.needs = heights.needs.split_off(done.min(heights.needs.len()));
+    keep_paged(le.images, &pages, Paged { then, heights: Arc::new(heights), ..paged.clone() });
     Ok(pages)
 }
 
@@ -7698,22 +8469,31 @@ fn refill_paged(le: &mut LayoutEnv, source: &Arc<Refill>, rooms: &[f32], then: O
 /// again for this room unless it already was, and the pages after it, filled for pages with as
 /// much room as this one. A page with no room for a band prints its headers and footers, as in
 /// JasperReports.
-fn paged_cut(le: &mut LayoutEnv, mut all: Shared, paged: Paged, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
+fn paged_cut(le: &mut LayoutEnv, mut all: Shared, mut paged: Paged, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
     let mut content = rest_of(le.images, &all);
-    let whole = content.iter().count() == 1 && content.height() <= room + 1e-3;
+    let needs = paged.heights.needs.get(content.from).copied().unwrap_or(0.0);
+    let whole = content.iter().count() == 1 && content.height().max(needs) <= room + 1e-3;
     if !whole && !paged.then.is_some_and(|then| (then - room).abs() < 1e-3) {
-        all = refill_paged(le, &paged.source, &paged.rooms, Some(room))?;
+        // The room left on the page it starts on is no guide to the next ones.
+        let starts = paged.rooms.is_empty();
+        if starts {
+            paged.breaks = le.breaks;
+        }
+        paged.then = (!starts).then_some(room);
+        all = refill_paged(le, &paged, Some(room), paged.then)?;
         content = ContentRest::whole(all.clone());
+        if let Some(again) = find_paged(le.images, &all) {
+            paged.heights = again.heights;
+        }
     }
     let pages = content.iter().count();
     if pages <= 1 {
         return Ok((all, pages, None));
     }
-    let mut rooms = paged.rooms;
-    rooms.push(room);
+    paged.rooms.push(room);
     let rest = ContentRest { all: content.all.clone(), heads: Vec::new(), from: content.from + 1, index: content.index.clone() };
     let rest = keep_rest(le.images, rest);
-    keep_paged(le.images, &rest, Paged { source: paged.source, rooms, then: Some(room) });
+    keep_paged(le.images, &rest, paged);
     Ok((all, 1, Some(rest)))
 }
 
@@ -7823,7 +8603,7 @@ fn new_filler<'a>(
     // Dates are written on the report's clock from here on, its parameters' defaults too.
     let zone = crate::format::zone::enter(time_zone(&params)?);
     params.entry("IS_IGNORE_PAGINATION".into()).or_insert(Value::Bool(false));
-    for p in &report.parameters {
+    for p in report.parameters.iter().filter(|p| !ordered::is_setting(&p.name)) {
         if params.contains_key(&p.name) {
             let v = params.remove(&p.name).unwrap_or_default();
             params.insert(p.name.clone(), p.class.coerce(v));
@@ -7857,6 +8637,8 @@ fn new_filler<'a>(
         report,
         frame_styles: HashMap::new(),
         rows,
+        filter: None,
+        max_rows: None,
         params,
         fonts,
         images,
@@ -7883,6 +8665,10 @@ fn new_filler<'a>(
         offset_y: 0.0,
         page_has_content: false,
         under_title: false,
+        first_on_page: true,
+        first_on_column: true,
+        breaks_apply: true,
+        broken: false,
         pending: Vec::new(),
         pending_final: Vec::new(),
         footers_done: false,
@@ -7891,6 +8677,13 @@ fn new_filler<'a>(
         changed_groups: Vec::new(),
         rupture: None,
         footer_printed: vec![true; report.groups.len()],
+        header_printed: vec![false; report.groups.len()],
+        new_page: true,
+        new_column: true,
+        record_started: false,
+        detail_on_page: false,
+        reset_page_number: false,
+        kept: groups::Kept::new(report),
         old_vars: None,
         ended_old: false,
         returned: Vec::new(),
@@ -7936,6 +8729,8 @@ fn new_filler<'a>(
         summary_alone: false,
         paging: FlowPaging::default(),
         sub: None,
+        strips: None,
+        filters: report.detail.iter().any(|b| !b.elements.is_empty()) && has_filter(report),
     })
 }
 

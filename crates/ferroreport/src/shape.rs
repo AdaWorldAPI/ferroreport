@@ -10,10 +10,9 @@
 //! Bidirectional Algorithm, and broken into lines at the Unicode line-break opportunities
 //! (UAX #14), measured with the shaped advances.
 //!
-//! Thai, Lao, Khmer and Myanmar write words without spaces, and finding the words needs a
-//! dictionary. Without one, lines break before a Thai or Lao leading vowel (เ แ โ ใ ไ),
-//! after a syllable-final sign (ะ ำ ๆ ฯ) and at spaces, and a run still too long for the line
-//! is cut between grapheme clusters, never inside one.
+//! Thai, Lao, Khmer and Myanmar write words without spaces: lines break between their words too,
+//! found with a dictionary (`words.rs`), and a run still too long for the line is cut
+//! between grapheme clusters, never inside one.
 
 use crate::fonts::FaceData;
 use unicode_bidi::{BidiClass, Level, ParagraphBidiInfo};
@@ -338,23 +337,10 @@ fn break_opportunities(paragraph: &str) -> Vec<(usize, bool)> {
         .filter(|&(i, _)| i < paragraph.len())
         .map(|(i, o)| (i, o == unicode_linebreak::BreakOpportunity::Mandatory))
         .collect();
-    // Thai and Lao: no dictionary, so break at what surely starts or ends a syllable.
-    let chars: Vec<(usize, char)> = paragraph.char_indices().collect();
-    let tl = |c: char| matches!(c as u32, 0x0E01..=0x0E5B | 0x0E81..=0x0EDF);
-    let mark =
-        |c: char| matches!(c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E | 0x0EB1 | 0x0EB4..=0x0EBC | 0x0EC8..=0x0ECE);
-    let mut extra = Vec::new();
-    for k in 1..chars.len() {
-        let (i, c) = chars[k];
-        let prev = chars[k - 1].1;
-        let leading = matches!(c as u32, 0x0E40..=0x0E44 | 0x0EC0..=0x0EC4);
-        let final_sign = matches!(prev as u32, 0x0E30 | 0x0E33 | 0x0E46 | 0x0E2F | 0x0EB0 | 0x0EB3 | 0x0EC6 | 0x0EAF);
-        if tl(prev) && tl(c) && !mark(c) && (leading || final_sign) {
-            extra.push((i, false));
-        }
-    }
-    if !extra.is_empty() {
-        out.extend(extra);
+    let mut words = Vec::new();
+    crate::words::breaks(paragraph, &mut words);
+    if !words.is_empty() {
+        out.extend(words.into_iter().map(|i| (i, false)));
         out.sort_unstable();
         out.dedup_by(|b, a| {
             // Keep one entry per offset, mandatory if either is.
@@ -587,9 +573,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "dictionary-breaks")]
+    fn lines_without_spaces_end_between_words() {
+        // "The Lao language has no spaces between words", in the Lao of DejaVu Sans.
+        let (fonts, id) = dejavu();
+        let text = "ພາສາລາວບໍ່ມີຍະຫວ່າງລະຫວ່າງຄຳສັບ";
+        for exact in [true, false] {
+            let lines = break_paragraph(fonts.face(id), text, 12.0, 80.0, exact);
+            let lines: Vec<&str> = lines.iter().map(|&(from, to, _)| &text[from..to]).collect();
+            assert_eq!(lines, ["ພາສາລາວບໍ່ມີ", "ຍະຫວ່າງ", "ລະຫວ່າງຄຳສັບ"]);
+        }
+    }
+
+    #[test]
     fn thai_breaks_without_spaces() {
-        let opportunities = break_opportunities("สวัสดีครับเราไปโรงเรียน");
-        // Before เ (U+0E40) and before โ (U+0E42).
-        assert!(opportunities.len() >= 2, "{opportunities:?}");
+        let at: Vec<usize> = break_opportunities("เราไป โรงเรียน").into_iter().map(|(i, _)| i).collect();
+        // Before ไ (U+0E44) and after the space, each once.
+        assert_eq!(at[..2], ["เรา".len(), "เราไป ".len()]);
     }
 }

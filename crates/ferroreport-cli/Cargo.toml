@@ -19,7 +19,7 @@ name = "ferroreport"
 path = "src/main.rs"
 
 [dependencies]
-ferroreport = { path = "../ferroreport", version = "1.11.0" }
+ferroreport = { path = "../ferroreport", version = "1.12.0" }
 serde_json = "1"
 tiny_http = "0.12"
 httpdate = "1"
@@ -51,6 +51,10 @@ tiberius = { version = "0.13", default-features = false, features = ["tds73", "r
 tokio = { version = "1", features = ["rt", "net"], optional = true }
 tokio-util = { version = "0.7", features = ["compat"], optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
+
+# `serve` limits the arenas of the GNU C library (`limit_arenas`); already there for socket2.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [features]
 default = ["db"]

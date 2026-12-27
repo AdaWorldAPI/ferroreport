@@ -134,10 +134,11 @@ curl -X POST localhost:8080/render/invoice -H 'Content-Type: application/json' \
       <table>
         <tr><th>Clase del campo</th><th>El JSON que envías</th></tr>
         <tr><td><code>String</code></td><td>Un texto (los demás valores se escriben como texto)</td></tr>
-        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>Un número, o un texto con un número</td></tr>
-        <tr><td><code>BigDecimal</code></td><td>Un número o un texto. Usa un texto como <code>"185.00"</code> para conservar los dígitos exactos</td></tr>
+        <tr><td><code>Integer</code>, <code>Long</code>, <code>Double</code>, <code>Float</code></td><td>Un número, o un texto con un número. Un <code>Long</code> conserva sus 19 dígitos. Un entero demasiado grande para la clase se recorta como lo hace Java si llega como número (así lee JasperReports el JSON), y es un error si llega como texto</td></tr>
+        <tr><td><code>BigDecimal</code>, <code>BigInteger</code></td><td>Un número o un texto. Usa un texto como <code>"185.00"</code> para conservar los dígitos exactos: un número JSON con decimales conserva 17 como máximo, y uno entero es seguro hasta 19. Caben 28 dígitos: si sobran decimales se redondean, y si sobran en la parte entera es un error</td></tr>
         <tr><td><code>Boolean</code></td><td><code>true</code> / <code>false</code>, o <code>"true"</code></td></tr>
-        <tr><td><code>Date</code>, <code>Timestamp</code>, <code>Time</code></td><td>Texto ISO-8601 (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, con o sin zona horaria) o milisegundos desde 1970 (epoch)</td></tr>
+        <tr><td><code>Date</code>, <code>Timestamp</code></td><td>Texto ISO-8601 (<code>"2026-03-05"</code>, <code>"2026-03-05T10:30:00"</code>, con o sin segundos, fracciones y zona horaria; la fecha y la hora se imprimen como están escritas) o milisegundos desde 1970 (epoch)</td></tr>
+        <tr><td><code>Time</code></td><td><code>"10:30"</code> o <code>"10:30:00"</code>, o lo mismo que un <code>Date</code></td></tr>
         <tr><td><code>byte[]</code> (imágenes)</td><td>Texto en base64 o un URI <code>data:</code></td></tr>
         <tr><td><code>List</code>, <code>Collection</code></td><td>Un arreglo anidado, por lo general las filas de un subreporte</td></tr>
       </table>
@@ -340,12 +341,26 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
           (fuente, tamaño, negrita, cursiva, subrayado, colores), Alineación, Borde, y, plegadas, Posición y tamaño y Avanzado (crecer si el
           texto es largo, en blanco cuando no hay valor, mostrar solo cuando, la fórmula). Los formatos de número se eligen por un ejemplo (1,234.56,
           $1,234.56, 12%, 2026-11-24). <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshace; las flechas mueven.</li>
+        <li>Selecciona varias partes de un área para moverlas, copiarlas, duplicarlas, eliminarlas o alinearlas juntas: <kbd>Shift</kbd> o
+          <kbd>Ctrl</kbd> + clic, un rectángulo dibujado sobre papel vacío, <kbd>Ctrl</kbd>+<kbd>A</kbd>, o solo con el teclado
+          <kbd>Espacio</kbd> sobre una parte, después <kbd>Tab</kbd> hasta otra y <kbd>Espacio</kbd> otra vez. El panel las alinea
+          (izquierda, centro, derecha, arriba, medio, abajo), deja el mismo espacio entre ellas y les da el ancho o el alto de la primera
+          seleccionada. En una pantalla táctil, pulsa Seleccionar varias y tócalas.</li>
+        <li>Agrupa las filas: sin nada seleccionado, o con Cada fila de tus datos seleccionada, elige en Grupos por qué agruparlas (un
+          campo, o el mes o el año de una fecha). Aparecen dos áreas, antes y después de cada grupo, y los ajustes del grupo están en el
+          panel de cualquiera de las dos: por qué agrupa, su nombre, empezar cada uno en una página nueva, repetir su inicio en cada página,
+          el espacio que necesita para empezar, su orden entre los demás grupos (cada uno va dentro del que tiene encima) y Quitar este
+          grupo, que también se lleva los totales que solo el grupo muestra y deja los demás sumando todo el reporte. Las filas deben venir
+          ordenadas por lo que las agrupa: empieza un grupo nuevo cada vez que cambia el valor.</li>
+        <li>Agrega un código de barras o un QR desde Agregar a la página, y di qué contiene como en un cuadro Texto, con palabras y campos. Su
+          tipo puede ser QR, Data Matrix, PDF417, Code 128, Code 39, GS1-128, Interleaved 2 of 5, Codabar, EAN-13, EAN-8, UPC-A, UPC-E,
+          POSTNET, Royal Mail o USPS Intelligent Mail; la página lo dibuja con la primera fila de tus datos.</li>
         <li>Descargar PDF (el botón principal), o Excel, Word o PowerPoint desde su menú; la pestaña Vista previa muestra el PDF, que se vuelve a hacer un momento
           después de cada cambio. Archivo guarda la plantilla como <code>.ferro</code> o <code>.jrxml</code> (JasperReports 7). Cuando el reporte
           no se puede hacer, un mensaje sobre la página dice por qué en palabras sencillas y qué hacer, con el mensaje del propio motor en
           Detalles técnicos.</li>
       </ol>
-      <p>Las partes que todavía no puede editar (gráficos, tablas, crosstabs, subreportes, códigos de barras) se muestran como cajas y se guardan tal como estaban.
+      <p>Las partes que todavía no puede editar (gráficos, tablas, crosstabs, subreportes) se muestran como cajas y se guardan tal como estaban.
         Las imágenes se guardan dentro de la plantilla como URI <code>data:</code>, que ferroreport lee y JasperReports no: dale a
         JasperReports la imagen como archivo. Un <code>.ferro</code> que guarda tiene todas las posiciones escritas, como lo escribe
         <code>convert</code>, y los <code>import</code> y <code>def</code> quedan expandidos.</p>
@@ -361,12 +376,12 @@ ferroreport serve [options]</pre>
       <h3>render</h3>
       <table>
         <tr><th>Opción</th><th>Qué hace</th></tr>
-        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Las filas: un arreglo JSON de objetos, o un objeto por línea. <code>-</code> las lee de la entrada estándar. Omítelo en reportes sin datos. El archivo se lee a medida que el reporte lo necesita, así que puede ser más grande que la memoria</td></tr>
+        <tr><td><code>-d, --data &lt;file.json&gt;</code></td><td>Las filas: un arreglo JSON de objetos, o un objeto por línea. <code>-</code> las lee de la entrada estándar. Una entrada vacía es un reporte sin filas. Omítelo en reportes sin datos. El archivo se lee a medida que el reporte lo necesita, así que puede ser más grande que la memoria</td></tr>
         <tr><td><code>-p, --params &lt;file.json&gt;</code></td><td>Los valores de los parámetros</td></tr>
         <tr><td><code>-o, --output &lt;file&gt;</code></td><td>El archivo de salida (por defecto: el nombre de la plantilla con <code>.pdf</code>). La extensión elige el formato: <code>.pdf</code>, <code>.xlsx</code>, <code>.docx</code>, <code>.pptx</code>, <code>.ods</code>, <code>.odt</code>, <code>.csv</code> o <code>.html</code>. <code>-</code> escribe en la salida estándar</td></tr>
         <tr><td class="long"><code>-f, --format &lt;pdf|xlsx|docx|pptx|ods|odt|csv|html&gt;</code></td><td>El formato de salida, cuando el nombre del archivo no lo dice (por ejemplo con <code>-o -</code>)</td></tr>
         <tr><td><code>--xlsx-numbers</code></td><td>En Excel y ODS, escribe los números como números con su patrón de formato en vez de como el texto formateado. Ver <a href="#excel">Excel y CSV</a></td></tr>
-        <tr><td><code>--docx-flow</code></td><td>En Word, escribe un documento que fluye como texto (párrafos, títulos de Word, listas y tablas) en vez de una tabla por página. Ver <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/docs/office.md">exportaciones de Office</a></td></tr>
+        <tr><td><code>--docx-flow</code></td><td>En Word, escribe un documento que fluye como texto (párrafos, títulos de Word, listas, tablas, enlaces, y el encabezado y pie de página como los de Word) en vez de una tabla por página. Ver <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/docs/office.md">exportaciones de Office</a></td></tr>
         <tr><td><code>--csv-safe</code></td><td>En CSV, pone un apóstrofo antes de los valores que una hoja de cálculo ejecutaría como fórmula. Úsalo cuando los datos vienen de otras personas</td></tr>
         <tr><td><code>--tagged</code></td><td>En PDF, dice qué es el contenido, para los lectores de pantalla. Ver <a href="#tagged">PDF accesibles</a></td></tr>
         <tr><td><code>--pdfa &lt;2b|2u|2a|3b|3u|3a&gt;</code></td><td>Escribe PDF/A. Ver <a href="#pdf">PDF/A, adjuntos, cifrado</a></td></tr>
@@ -485,7 +500,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>POST /render/&lt;name&gt;</code></td><td>Genera <code>&lt;name&gt;.jrxml</code> de la carpeta de plantillas (se permiten subcarpetas: <code>/render/sales/invoice</code>)</td><td><code>application/pdf</code>, o el archivo de Excel o CSV con <code>format</code></td></tr>
         <tr><td><code>POST /render</code></td><td>Genera la plantilla enviada en la petición</td><td><code>application/pdf</code>, o el archivo de Excel o CSV con <code>format</code></td></tr>
         <tr><td><code>POST /inspect</code></td><td>Informa los parámetros, campos y funciones no soportadas de una plantilla</td><td>JSON</td></tr>
-        <tr><td><code>GET /health</code></td><td>Para balanceadores de carga. Responde sin el token</td><td><code>{"status": "ok", "version": "1.11.0"}</code></td></tr>
+        <tr><td><code>GET /health</code></td><td>Para balanceadores de carga. Responde sin el token</td><td><code>{"status": "ok", "version": "1.12.0"}</code></td></tr>
         <tr><td><code>GET /metrics</code></td><td>Contadores para Prometheus: generaciones, errores, generaciones detenidas por un límite, generaciones detenidas porque el cliente se fue, documentos enviados mientras se generaban, tiempo usado, páginas, filas, bytes enviados, aciertos y fallos de la caché de plantillas, generaciones en curso, disco en uso para documentos; el tiempo de generación por formato como histograma (<code>ferroreport_render_duration_seconds</code>, con la etiqueta <code>format</code> y buckets de 5 ms a 60 s, para percentiles y alertas) y la versión (<code>ferroreport_build_info</code>)</td><td>Texto de Prometheus</td></tr>
       </table>
       <p>El cuerpo de la petición es JSON:</p>
@@ -599,7 +614,10 @@ psql -At -c "select row_to_json(s) from sales s" | { echo '{"params": {"YEAR": 2
         Sin un lugar donde escribir, los documentos de más de <code>--spool-memory</code> se responden con <code>507</code>.</p>
       <p>Estas promesas se comprueban en cada cambio con <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/http_check.py"><code>tools/http_check.py</code></a>:
         un millón de filas, 50 clientes a la vez, un cliente que se va a la mitad, una fila incorrecta en cada modo, y los mismos bytes que la línea
-        de comandos para cada reporte de prueba.</p>
+        de comandos para cada reporte de prueba. Una vez por semana <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/soak.py"><code>tools/soak.py</code></a> mantiene el servidor
+        ocupado media hora con reportes de todo tipo y comprueba que su memoria, archivos abiertos, hilos y disco no crecen. Compilado
+        para Linux con la biblioteca C de GNU, el servidor usa una arena de memoria por procesador (dos como mínimo), para quedarse
+        cerca de lo que necesita; define <code>MALLOC_ARENA_MAX</code> para elegir otro número.</p>
 
       <h2 id="js">JavaScript</h2>
       <p>Para Node.js 18+, Deno, Bun y navegadores. El motor es WebAssembly: sin compilación nativa, sin JVM.</p>
@@ -677,7 +695,7 @@ print(stats)                               # {"pages": 23810, "rows": 1000000}</
       <table>
         <tr><th>Función</th><th>Qué hace</th></tr>
         <tr><td class="long"><code>render(template, data=None, params=None, *, locale, resources, resource_dirs, now, format, max_pages, max_rows, timeout, csv_safe, xlsx_numbers, tagged, pdfa, attachments, password, owner_password, permissions, docx_flow, fonts)</code></td><td>Devuelve el archivo como <code>bytes</code>: PDF por defecto, Excel con <code>format="xlsx"</code>, Word con <code>format="docx"</code>, PowerPoint con <code>format="pptx"</code>, OpenDocument con <code>format="ods"</code> o <code>format="odt"</code>, CSV con <code>format="csv"</code>, HTML con <code>format="html"</code>. <code>max_pages</code>, <code>max_rows</code> y <code>timeout</code> (segundos) detienen un reporte que crece más de lo esperado; <code>pdfa</code>, <code>attachments</code>, las contraseñas y <code>permissions</code> se describen en <a href="#pdf">PDF/A, adjuntos, cifrado</a></td></tr>
-        <tr><td class="long"><code>render_document(template, data=None, params=None, *, ...)</code></td><td>Los mismos argumentos que <code>render</code>; devuelve <code>{"bytes", "pages", "rows"}</code>: el archivo, sus páginas y las filas leídas, en un solo llamado. <code>docx_flow=True</code> escribe un Word que fluye como texto; <code>fonts=[{"family": "Inter", "data": bytes o ruta}]</code> registra fuentes para ese render</td></tr>
+        <tr><td class="long"><code>render_document(template, data=None, params=None, *, ...)</code></td><td>Los mismos argumentos que <code>render</code>; devuelve <code>{"bytes", "pages", "rows"}</code>: el archivo, sus páginas y las filas leídas, en un solo llamado. <code>docx_flow=True</code> escribe un Word que fluye como texto (sus páginas son una estimación: Word lo pagina); <code>fonts=[{"family": "Inter", "data": bytes o ruta}]</code> registra fuentes para ese render</td></tr>
         <tr><td class="long"><code>render_to_file(template, output, data=None, params=None, *, data_file, ...)</code></td><td>Los mismos argumentos; escribe el archivo en <code>output</code> a medida que se hace y devuelve <code>{"pages", "rows"}</code>. Sin <code>format</code>, decide la extensión (<code>.pdf</code>, <code>.xlsx</code>, <code>.docx</code>, <code>.pptx</code>, <code>.ods</code>, <code>.odt</code>, <code>.csv</code>, <code>.html</code>). <code>data_file</code> es un archivo de filas (un arreglo JSON o un objeto por línea) que se lee a medida que el reporte lo necesita, en vez de <code>data</code></td></tr>
         <tr><td><code>inspect(template)</code></td><td>Devuelve un dict con <code>name</code>, <code>parameters</code>, <code>fields</code> y <code>warnings</code></td></tr>
         <tr><td><code>convert(template, to="ferro")</code></td><td>Devuelve la plantilla reescrita, como <code>.ferro</code> o (<code>to="jrxml"</code>) JRXML 7. Ver <a href="#ferro">Plantillas en .ferro</a></td></tr>
@@ -898,8 +916,9 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 
       <h2 id="excel">Excel y CSV</h2>
       <p>Una plantilla que se genera en PDF también se exporta a un libro de Excel (<code>.xlsx</code>) o a un archivo CSV. Los dos siguen los
-        exportadores del propio JasperReports con su configuración por defecto, así que la hoja de cálculo sale como salía con Jasper: cada fixture de la batería de pruebas da
-        la misma hoja, los mismos estilos y el mismo texto CSV que JasperReports 6.20, byte por byte.</p>
+        exportadores del propio JasperReports con su configuración por defecto, así que la hoja de cálculo sale como salía con Jasper: 116 de las 117 plantillas de prueba
+        que ambos motores pueden exportar dan la misma hoja, los mismos estilos y el mismo texto CSV que JasperReports 6.20, byte por byte. La otra usa
+        separación silábica, que JasperReports no hace.</p>
       <h3>Excel</h3>
       <ul>
         <li>Todas las páginas van en una hoja con el nombre del reporte, una debajo de otra, con los márgenes de página incluidos.</li>
@@ -915,7 +934,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         <li>Donde dos elementos se enciman, gana el de arriba, como en Jasper; el otro se deja fuera.</li>
         <li>Los valores se escriben como el texto que ves en el PDF (<code>3,885.00</code>), igual que en Jasper. Con <code>--xlsx-numbers</code> en la
           línea de comandos, o <code>XlsxOptions { detect_cell_type: true }</code> en Rust, los números se escriben como números con su patrón
-          de formato, así que la hoja de cálculo los puede sumar.</li>
+          de formato, así que la hoja de cálculo los puede sumar. Excel conserva 15 dígitos de un número: deja como texto los identificadores más largos.</li>
       </ul>
       <h3>CSV</h3>
       <p>Solo se exportan los textos. Cada línea de una página donde empieza un texto pasa a ser una fila, y cada columna donde empieza un texto en esa página
@@ -1079,6 +1098,9 @@ ferroreport render invoice.jrxml -d rows.json -o invoice.pdf --sign-key key.pem 
         <li><b>Los valores que se conocen después</b>, como "página 3 de 240", un total general en el título o el total de un grupo en su encabezado,
           se agregan a su página cuando se conocen, sin retener la página. Si algo se dibuja encima de uno de esos valores, su página lo espera
           en su lugar, así que el resultado siempre es el mismo documento.</li>
+        <li><b>Un reporte que ordena sus filas</b> (<code>&lt;sortField&gt;</code> en la plantilla, o <code>SORT_FIELDS</code> entre los parámetros)
+          las lee todas antes de su primera página, y las guarda hasta imprimirlas. Para que la memoria no crezca, ordénalas en la consulta. Un
+          <code>&lt;filterExpression&gt;</code> solo no lo necesita.</li>
         <li><b>Un crosstab sobre las filas del propio reporte</b> las necesita todas, así que esas filas se guardan hasta que se imprime el crosstab. Los crosstabs,
           tablas, listas y subreportes sobre datos anidados no se ven afectados.</li>
       </ul>
@@ -1188,6 +1210,17 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
       <p>Los patrones de inglés, español, francés, italiano, portugués y catalán vienen incluidos (unos 60 KB). Quien usa Rust y necesita
         más compila con la feature <code>hyphenation-all</code> (los 48 idiomas de <code>hypher</code>, unos 1.1 MB más), o sin las
         features por defecto para dejar fuera la separación en sílabas. Un idioma sin patrones no se separa en sílabas.</p>
+
+      <h2 id="line-breaks">Líneas en tailandés, lao, jemer y birmano</h2>
+      <p>Estas escrituras no ponen espacios entre palabras, así que una línea se corta donde un diccionario dice que termina una palabra,
+        sea cual sea el locale. Los diccionarios son los de ICU. JasperReports corta el tailandés igual solo cuando la propia máquina de
+        Java corre en tailandés (<code>-Duser.language=th</code>) y el reporte define
+        <code>net.sf.jasperreports.export.pdf.force.linebreak.policy</code>, con el diccionario de Java, y las líneas pueden diferir donde los
+        dos conocen palabras distintas; si no, y siempre en lao, jemer y birmano, corta en los espacios y parte las palabras donde
+        termina la línea. Para elegir tú un corte, pon ahí un espacio de ancho cero (<code>U+200B</code>). El paquete de JavaScript
+        encuentra las palabras con los modelos de ICU, de la sexta parte del tamaño, y puede cortar algunas líneas en otro lugar.
+        Quien usa Rust puede elegir: <code>dictionary-breaks</code> (activa por defecto, unos 1.8 MB), <code>model-breaks</code> (unos
+        0.3 MB, sin las features por defecto) o ninguna.</p>
 
       <h2 id="locale">Locale y fechas</h2>
       <p>El locale decide cómo se escriben patrones como <code>#,##0.00</code> y <code>dd MMMM yyyy</code>: los separadores decimales y de

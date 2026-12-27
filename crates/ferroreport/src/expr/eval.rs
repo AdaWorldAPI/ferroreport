@@ -206,6 +206,9 @@ pub fn eval(expr: &Expr, scope: &dyn Scope, env: &EvalEnv) -> Result<Value> {
     }
 }
 
+/// The most rows `new JREmptyDataSource(n)` gives.
+const MAX_EMPTY_ROWS: usize = 1_000_000;
+
 /// The Java class a value would have.
 fn java_class(v: &Value) -> &'static str {
     match v {
@@ -255,6 +258,7 @@ fn format_with(class: &str, pattern: &str, value: &Value, locale: &Locale) -> Re
         ("DecimalFormat", v) if v.is_numeric() => {
             NumberPattern::parse(pattern, locale).format(v, locale).ok_or_else(|| Error::eval("cannot format number"))?
         }
+        ("SimpleDateFormat", Value::Null) => return Err(Error::eval(format!("{NULL_POINTER}{class}.format(null)"))),
         (_, Value::Null) => return Err(Error::eval(format!("{class}.format(null)"))),
         (_, v) => return Err(Error::eval(format!("{class}.format() cannot format {}", v.type_name()))),
     };
@@ -595,6 +599,14 @@ fn string_method(s: &str, name: &str, args: &[Value]) -> Result<Value> {
     })
 }
 
+/// Whether `a.divide(b)` is a division of `java.math.BigInteger`s: a long, and another or a
+/// whole number too large for one (which is kept as a decimal).
+fn divides_whole(a: &Value, b: &Value) -> bool {
+    let long = |v: &Value| matches!(v, Value::Int(_) | Value::Long(_));
+    let large = |v: &Value| matches!(v, Value::Decimal(d) if d.scale() == 0) && v.as_i64().is_none();
+    (long(a) && (long(b) || large(b))) || (large(a) && long(b))
+}
+
 fn number_method(v: &Value, name: &str, args: &[Value], env: &EvalEnv) -> Result<Value> {
     let overflow = || Error::eval("ArithmeticException: the result has more than 28 digits");
     let d = || v.as_decimal().ok_or_else(|| Error::eval("not a decimal"));
@@ -602,7 +614,9 @@ fn number_method(v: &Value, name: &str, args: &[Value], env: &EvalEnv) -> Result
         arg(args, i, name)?.as_decimal().ok_or_else(|| Error::eval(format!("{name}: argument must be numeric")))
     };
     Ok(match name {
-        "intValue" | "shortValue" | "byteValue" => Value::Int(v.as_i64().unwrap_or(0) as i32),
+        "intValue" => Value::Int(v.java_int().unwrap_or(0)),
+        "shortValue" => Value::Int((v.java_int().unwrap_or(0) as i16).into()),
+        "byteValue" => Value::Int((v.java_int().unwrap_or(0) as i8).into()),
         "longValue" => Value::Long(v.as_i64().unwrap_or(0)),
         "doubleValue" => Value::Double(v.as_f64().unwrap_or(0.0)),
         "floatValue" => Value::Float(v.as_f64().unwrap_or(0.0) as f32),
@@ -631,6 +645,11 @@ fn number_method(v: &Value, name: &str, args: &[Value], env: &EvalEnv) -> Result
             }
             let q = a.checked_div(b).ok_or_else(overflow)?;
             match args.len() {
+                // Only BigInteger, of the whole numbers, has this method: it drops the fraction.
+                1 if divides_whole(v, &args[0]) => {
+                    let (Some(a), Some(b)) = (v.big_int(), args[0].big_int()) else { return Err(overflow()) };
+                    Value::from_big_int(a / b).ok_or_else(overflow)?
+                }
                 1 => Value::Decimal(q.normalize()),
                 2 => Value::Decimal(q.round_dp_with_strategy(a.scale(), rounding(&args[1]))),
                 _ => {
@@ -920,6 +939,10 @@ fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
         },
         "JREmptyDataSource" => {
             let n = if args.is_empty() { 1 } else { int_arg(&args, 0, &what)?.max(0) as usize };
+            // The rows are made at once: a count out of all measure is an error, not a crash.
+            if n > MAX_EMPTY_ROWS {
+                return Err(Error::Limit(format!("{what}: {n} rows are more than {MAX_EMPTY_ROWS}")));
+            }
             let rows = vec![serde_json::Value::Object(Default::default()); n];
             Value::Json(std::sync::Arc::new(serde_json::Value::Array(rows)))
         }
@@ -982,7 +1005,7 @@ fn java_string_format(args: &[Value], env: &EvalEnv) -> Result<String> {
         let v = arg(args, next, "String.format")?;
         next += 1;
         match conv {
-            'd' => out.push_str(&v.as_i64().unwrap_or(0).to_string()),
+            'd' => out.push_str(&v.big_int().unwrap_or(0).to_string()),
             'f' => {
                 let prec = spec.split_once('.').and_then(|(_, p)| p.parse().ok()).unwrap_or(6usize);
                 let pattern = if prec == 0 { "0".to_string() } else { format!("0.{}", "0".repeat(prec)) };

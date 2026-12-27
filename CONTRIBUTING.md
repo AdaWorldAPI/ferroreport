@@ -30,9 +30,11 @@ editors/vscode/          VS Code extension for `.ferro`
 site/                    website, documentation and the visual designer (site/designer/)
 fixtures/<name>/         report.jrxml, data.json, params.json (optional), expected.json; fonts.txt
                          and fontsets.txt (--font, --font-set), jasper-extension/ (the same
-                         font sets for the reference run), standard-fonts (its first line says
-                         why: the fixture prints text in a PDF standard font on purpose, so the
-                         PDF/UA check skips it)
+                         font sets for the reference run), jasper-fonts/ (a font extension
+                         for the reference run only, naming system fonts), standard-fonts
+                         (its first line says why: the fixture prints text in a PDF standard
+                         font on purpose, so the PDF/UA check skips it), java-locale (the locale of the Java runtime of
+                         the reference run, en_US without it: th_TH for Thai line breaks)
 tools/compare.py         pixel comparison against JasperReports
 tools/compat.py          what changed since the previous release (pages, pixels, CSV)
 tools/compare_sheets.py  cell comparison of the Excel and CSV exports
@@ -42,6 +44,9 @@ tools/bench_all.py       every number in the README: cold, warm JVM, each output
 tools/bench_concurrent.py  many reports at once, in one process
 tools/bench_split.py     tables and subreports of 1,000 to 20,000 rows split over pages
                          (--old: against another build, PDFs compared byte for byte)
+tools/http_check.py      what the HTTP server promises about large reports
+tools/soak.py            the HTTP server kept busy for minutes: memory, open files, threads and
+                         disk must not grow (--minutes, --clients, --json; weekly in CI)
 tools/oracle/            the reference renderer (a small Java program around JasperReports)
 ```
 
@@ -58,13 +63,25 @@ cargo fmt
 ## Comparing against JasperReports
 
 You need a JDK (17 or newer) and a directory with the JasperReports 6.x jars and their
-dependencies, including `jasperreports-fonts` (the DejaVu families). Then:
+dependencies, including `jasperreports-fonts` (the DejaVu families); `tools/oracle/pom.xml` lists
+them, for Maven to download. Then:
 
 ```bash
+mvn -f tools/oracle/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/jars
 cargo build --release
 JASPER_LIB=/path/to/jars python3 tools/compare.py            # all fixtures
 JASPER_LIB=/path/to/jars python3 tools/compare.py --only 02  # one fixture
+JASPER_LIB=/path/to/jars python3 tools/compare.py --explain  # and the words that moved, as text
+JASPER_LIB=/path/to/jars python3 tools/compare_sheets.py     # the XLSX and the CSV
 ```
+
+`compare_sheets.py` lists the rows and cells that differ, with the lines around each difference.
+A difference ferroreport has on purpose goes in its `KNOWN` table, with the reason and a function
+that undoes that difference alone; once it is gone, the fixture fails until the entry is removed.
+
+No Java at hand? The JasperReports workflow (`.github/workflows/jasper.yml`) runs all of it on
+every pull request, and on any branch named `jasper/<something>`: its log names each fixture that
+differs and the words that moved, and its `jasper` artifact has the pictures.
 
 Results and diff images (red: only in Jasper, blue: only in ferroreport) are written to
 `target/compare/`. When a new fixture matches, record its page count in `expected.json` so

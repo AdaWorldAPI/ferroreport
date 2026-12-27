@@ -238,3 +238,21 @@ fn the_time_limit_reaches_tables_inside_the_report() {
     );
     assert!(matches!(err, Err(ferroreport::Error::Limit(_))));
 }
+
+#[test]
+fn an_empty_data_source_of_billions_of_rows_is_an_error() {
+    let render = |rows: &str| {
+        let template = format!(
+            r#"<jasperReport name="t" pageWidth="300" pageHeight="300" columnWidth="300" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0">
+            <title><band height="20"><textField><reportElement x="0" y="0" width="300" height="20"/>
+            <textFieldExpression><![CDATA[new JREmptyDataSource({rows}) == null ? "none" : "some"]]></textFieldExpression></textField></band></title></jasperReport>"#
+        );
+        Renderer::new().render_document_json(&template, &serde_json::json!([{}]), &serde_json::json!({}), Format::Csv)
+    };
+    for huge in ["2000000000", "1000001"] {
+        assert!(matches!(render(huge), Err(ferroreport::Error::Limit(_))), "{huge}");
+    }
+    // A count that is not an `int` in Java either.
+    assert!(render("99999999999").is_err());
+    assert!(render("100000").is_ok());
+}

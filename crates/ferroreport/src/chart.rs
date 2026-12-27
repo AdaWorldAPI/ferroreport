@@ -784,6 +784,7 @@ impl Canvas<'_> {
                 word_spacing: 0.0,
                 shaped: shaped.map(|s| s.0),
                 paragraph: None,
+                data: false,
             }],
             standard: None,
             halign: crate::model::HAlign::Left,

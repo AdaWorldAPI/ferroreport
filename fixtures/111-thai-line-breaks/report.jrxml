@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="thai-line-breaks" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<property name="net.sf.jasperreports.export.pdf.force.linebreak.policy" value="true"/>
+	<style name="Base" isDefault="true" fontName="FreeSerif" fontSize="14"/>
+	<field name="note" class="java.lang.String"/>
+	<title>
+		<band height="280">
+			<staticText>
+				<reportElement x="0" y="0" width="170" height="170"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<text><![CDATA[บริษัทขอเรียนให้ท่านทราบว่ายอดขายในเดือนมกราคมเพิ่มขึ้นจากเดือนก่อน เนื่องจากลูกค้าสั่งซื้อสินค้าผ่านทางเว็บไซต์มากขึ้น และสาขาในต่างจังหวัดเปิดให้บริการทุกวัน]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="180" y="0" width="120" height="170"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<textElement textAlignment="Right"><font size="11"/></textElement>
+				<text><![CDATA[บริษัทขอเรียนให้ท่านทราบว่ายอดขายในเดือนมกราคมเพิ่มขึ้นจากเดือนก่อน เนื่องจากลูกค้าสั่งซื้อสินค้าผ่านทางเว็บไซต์มากขึ้น และสาขาในต่างจังหวัดเปิดให้บริการทุกวัน]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="310" y="0" width="245" height="170"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<textElement textAlignment="Justified"></textElement>
+				<text><![CDATA[บริษัทขอเรียนให้ท่านทราบว่ายอดขายในเดือนมกราคมเพิ่มขึ้นจากเดือนก่อน เนื่องจากลูกค้าสั่งซื้อสินค้าผ่านทางเว็บไซต์มากขึ้น และสาขาในต่างจังหวัดเปิดให้บริการทุกวัน]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="0" y="180" width="270" height="90"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<text><![CDATA[ราคา 1,250 บาทต่อชิ้น สั่งครบ100ชิ้นลด10% ใช้ได้กับWindowsและLinux (ดูรายละเอียดด้านล่าง)]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="280" y="180" width="275" height="90"/>
+				<box padding="4"><pen lineWidth="0.5"/></box>
+				<textElement textAlignment="Center"></textElement>
+				<text><![CDATA[ลูกค้าหลายๆคนในกรุงเทพฯต้องการใบเสร็จรับเงิน/ใบกำกับภาษี
+ย่อหน้าที่สอง: กรุณาติดต่อฝ่ายบัญชีภายในเจ็ดวัน]]></text>
+			</staticText>
+		</band>
+	</title>
+	<detail>
+		<band height="24">
+			<textField textAdjust="StretchHeight">
+				<reportElement x="0" y="0" width="150" height="20"/>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+			<textField textAdjust="StretchHeight">
+				<reportElement x="170" y="0" width="385" height="20"/>
+				<textFieldExpression><![CDATA[$F{note} + " " + $F{note}]]></textFieldExpression>
+			</textField>
+		</band>
+	</detail>
+</jasperReport>

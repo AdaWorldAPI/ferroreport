@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Group footers at the bottom of the page (footerPosition): forced there, which ends the page; stacked with those around them; collated, only when the ones around them go there too. Then the summary and the last page footer. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="group-footer-position" pageWidth="400" pageHeight="300" columnWidth="360" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Bar" mode="Opaque" backcolor="#DCE6EF"/>
+	<field name="site" class="java.lang.String"/>
+	<field name="area" class="java.lang.String"/>
+	<field name="team" class="java.lang.String"/>
+	<field name="week" class="java.lang.Integer"/>
+	<field name="who" class="java.lang.String"/>
+	<field name="hours" class="java.lang.Integer"/>
+	<variable name="teamHours" class="java.lang.Integer" resetType="Group" resetGroup="team" calculation="Sum"><variableExpression><![CDATA[$F{hours}]]></variableExpression></variable>
+	<variable name="pageHours" class="java.lang.Integer" resetType="Page" calculation="Sum"><variableExpression><![CDATA[$F{hours}]]></variableExpression></variable>
+	<group name="site" footerPosition="ForceAtBottom">
+		<groupExpression><![CDATA[$F{site}]]></groupExpression>
+		<groupFooter><band height="15"><textField><reportElement style="Bar" x="0" y="1" width="360" height="12"/><textFieldExpression><![CDATA[$F{site} + " ends, " + $V{site_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<group name="area" footerPosition="StackAtBottom">
+		<groupExpression><![CDATA[$F{area}]]></groupExpression>
+		<groupHeader><band height="17"><textField><reportElement style="Bar" x="0" y="1" width="360" height="14"/><textFieldExpression><![CDATA[$F{area}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter><band height="14"><textField><reportElement style="Bar" x="0" y="1" width="360" height="12"/><textFieldExpression><![CDATA[$F{area} + ": " + $V{area_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<group name="team" footerPosition="CollateAtBottom" preventOrphanFooter="true">
+		<groupExpression><![CDATA[$F{team}]]></groupExpression>
+		<groupHeader><band height="14"><textField><reportElement x="5" y="1" width="200" height="12"/><textElement><font isBold="true"/></textElement><textFieldExpression><![CDATA["Team " + $F{team}]]></textFieldExpression></textField></band></groupHeader>
+		<groupFooter>
+			<band height="13"><textField><reportElement x="5" y="1" width="200" height="12"/><textFieldExpression><![CDATA["Team " + $F{team} + " " + $V{teamHours} + " h"]]></textFieldExpression></textField></band>
+			<band height="12"><printWhenExpression><![CDATA[$V{teamHours} > 60]]></printWhenExpression><textField><reportElement x="5" y="0" width="200" height="12"/><textFieldExpression><![CDATA["More than 60 h"]]></textFieldExpression></textField></band>
+		</groupFooter>
+	</group>
+	<group name="week">
+		<groupExpression><![CDATA[$F{week}]]></groupExpression>
+		<groupFooter><band height="13"><textField isStretchWithOverflow="true"><reportElement x="10" y="0" width="200" height="12"/><textFieldExpression><![CDATA["Week " + $F{week} + ", " + $V{week_COUNT} + " rows"]]></textFieldExpression></textField></band></groupFooter>
+	</group>
+	<pageHeader><band height="13"><textField><reportElement x="0" y="0" width="360" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField></band></pageHeader>
+	<detail><band height="12"><textField isStretchWithOverflow="true"><reportElement x="20" y="0" width="160" height="12"/><textFieldExpression><![CDATA[$F{who}]]></textFieldExpression></textField><textField><reportElement x="200" y="0" width="40" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{hours}]]></textFieldExpression></textField><textField><reportElement x="260" y="0" width="60" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{pageHours}]]></textFieldExpression></textField></band></detail>
+	<pageFooter><band height="14"><textField><reportElement x="0" y="1" width="360" height="12"/><textFieldExpression><![CDATA["Page footer, " + $V{pageHours} + " h"]]></textFieldExpression></textField></band></pageFooter>
+	<lastPageFooter><band height="24"><textField><reportElement x="0" y="1" width="360" height="12"/><textFieldExpression><![CDATA["Last page footer"]]></textFieldExpression></textField></band></lastPageFooter>
+	<summary><band height="20"><textField><reportElement x="0" y="4" width="360" height="12"/><textFieldExpression><![CDATA["Summary, " + $V{REPORT_COUNT} + " rows"]]></textFieldExpression></textField></band></summary>
+</jasperReport>

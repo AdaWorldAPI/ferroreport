@@ -63,6 +63,12 @@ impl std::io::Write for Count {
 /// The most the heap grew by while rendering, in MiB, the size of the document, and how
 /// often the rows were read.
 fn render(report: &ferroreport::Report, lines: &[u8], format: Format) -> (f64, usize, usize) {
+    render_with(report, lines, format, false)
+}
+
+/// The same, `unpaged` without pages (`IS_IGNORE_PAGINATION`).
+fn render_with(report: &ferroreport::Report, lines: &[u8], format: Format, unpaged: bool) -> (f64, usize, usize) {
+    let params = [("IS_IGNORE_PAGINATION".to_string(), ferroreport::Value::Bool(unpaged))];
     let mut asked = 0;
     let mut rows = || -> ferroreport::Result<RowIter> {
         asked += 1;
@@ -71,7 +77,7 @@ fn render(report: &ferroreport::Report, lines: &[u8], format: Format) -> (f64, u
     let mut out = Count(0);
     let start = NOW.load(Ordering::Relaxed);
     PEAK.store(start, Ordering::Relaxed);
-    Renderer::new().render_rows_to(report, &mut rows, Default::default(), format, &mut out).unwrap();
+    Renderer::new().render_rows_to(report, &mut rows, params.into_iter().collect(), format, &mut out).unwrap();
     let peak = PEAK.load(Ordering::Relaxed) - start;
     (peak as f64 / (1 << 20) as f64, out.0, asked)
 }
@@ -101,6 +107,16 @@ fn large_reports_take_the_memory_of_a_few_pages() {
     for (format, peak) in [(Format::Ods, peaks[2]), (Format::Odt, peaks[3])] {
         // Kept in memory, the body of 100,000 rows alone is over 100 MiB.
         assert!(peak < streamed * 1.5 + 4.0, "{format:?}: {peak:.1} MiB, PDF and XLSX {streamed:.1} MiB");
+    }
+
+    // Without pages, a spreadsheet is written as it is filled too, and a CSV keeps only its text.
+    let long = lines(40_000);
+    for (format, passes) in [(Format::Xlsx, 2), (Format::Csv, 1)] {
+        let (peak, bytes, asked) = render_with(&report, &long, format, true);
+        eprintln!("{format:?} without pages: {peak:.1} MiB at most, {bytes} bytes written, rows read {asked} times");
+        assert_eq!(asked, passes, "{format:?}");
+        assert!(bytes > 1_000_000, "{format:?}: {bytes} bytes");
+        assert!(peak < streamed * 1.5 + 8.0, "{format:?} without pages: {peak:.1} MiB, with them {streamed:.1} MiB");
     }
 
     // A small document is still made in one pass, in memory.

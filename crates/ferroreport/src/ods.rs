@@ -44,6 +44,8 @@ pub struct OdsStream<W: std::io::Write> {
     pictures: Pictures,
     row_no: usize,
     pages_done: usize,
+    /// The page being written goes on in the next strip (see [`crate::pagination`]).
+    stripped: bool,
     name: String,
     /// Named ranges: name and the cell (row, column, from 0).
     anchors: Vec<(String, usize, usize)>,
@@ -148,6 +150,7 @@ impl<W: std::io::Write> OdsStream<W> {
             pictures,
             row_no: 0,
             pages_done: 0,
+            stripped: false,
             name: crate::xlsx::sheet_name(name),
             anchors: Vec::new(),
             frames: 0,
@@ -156,17 +159,27 @@ impl<W: std::io::Write> OdsStream<W> {
 
     /// Writes the rows of one page.
     pub fn add(&mut self, items: &[PrintItem], fonts: &FontSet) -> crate::Result<()> {
-        self.add_page(items, fonts, None)
+        self.add_page(items, fonts, None, None)
     }
 
-    fn add_page(&mut self, items: &[PrintItem], fonts: &FontSet, book_links: Option<&BookPageLinks>) -> crate::Result<()> {
+    /// `strip`: the height of a strip of the page (see [`crate::pagination`]), when it is not whole.
+    fn add_page(
+        &mut self,
+        items: &[PrintItem],
+        fonts: &FontSet,
+        book_links: Option<&BookPageLinks>,
+        strip: Option<i32>,
+    ) -> crate::Result<()> {
+        let starts_page = !(strip.is_some() && self.stripped);
+        self.stripped = strip.is_some();
+        self.pages_done += usize::from(starts_page);
         let nodes = grid::nodes(items);
-        let g = grid::layout(&nodes, &mut self.xcuts, self.height, NATURE);
+        let g = grid::layout(&nodes, &mut self.xcuts, strip.unwrap_or(self.height), NATURE);
         if self.row_no + g.cells.len() > MAX_ROWS {
             return Err(crate::Error::Limit(format!(
                 "the report has more rows than a sheet holds ({MAX_ROWS}): page {} would go past the last one. \
                  Export it as CSV, or in parts",
-                self.pages_done + 1
+                self.pages_done
             )));
         }
         let mut links = odf::page_links(items);
@@ -192,8 +205,8 @@ impl<W: std::io::Write> OdsStream<W> {
             let row = self.row_no + g.rows.index(link.y.round() as i32).min(g.rows.spans().saturating_sub(1));
             self.anchors.push((name, row, col));
         }
-        if book_links.is_none() {
-            self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.pages_done + 1), self.row_no, 0));
+        if book_links.is_none() && starts_page {
+            self.anchors.push((format!("JR_PAGE_ANCHOR_0_{}", self.pages_done), self.row_no, 0));
         }
         // The style of each element's corner cell, for the cells it covers.
         let mut corner: HashMap<(usize, usize), String> = HashMap::new();
@@ -224,7 +237,6 @@ impl<W: std::io::Write> OdsStream<W> {
             self.piece.push_str("</table:table-row>\n");
         }
         self.row_no += g.cells.len();
-        self.pages_done += 1;
         self.content.push(&mut self.piece)
     }
 
@@ -293,7 +305,9 @@ impl<W: std::io::Write> OdsStream<W> {
                     Shape::Line { pen, top_down } => crate::xlsx::line_border(node.w, node.h, *pen, *top_down),
                     Shape::Picture { .. } | Shape::Frame | Shape::Image { .. } => Border::Sides(style.boxed),
                 };
-                let ce = shape_style(&mut self.styles, style.back, border);
+                // The background a line was given; not the white it has without one.
+                let own = e.back.filter(|b| matches!(e.shape, Shape::Line { .. }) && *b != Color::WHITE);
+                let ce = shape_style(&mut self.styles, own.or(style.back), border);
                 let _ = write!(out, "<table:table-cell table:style-name=\"{ce}\"{span}>");
                 if let Some((href, placed)) =
                     odf::element_picture(&mut self.pictures, fonts, e, drawn, node.w as f32, node.h as f32)
@@ -367,6 +381,10 @@ impl<W: std::io::Write> crate::fill::PageSink for OdsStream<W> {
     fn page(&mut self, page: crate::print::PrintPage, fonts: &FontSet) -> crate::Result<()> {
         self.add(&page.items, fonts)
     }
+
+    fn strip(&mut self, page: crate::print::PrintPage, height: f32, fonts: &FontSet) -> crate::Result<()> {
+        self.add_page(&page.items, fonts, None, Some(height.round() as i32))
+    }
 }
 
 const BODY_START: &str = "<office:body>\n<office:spreadsheet>\n";
@@ -404,13 +422,14 @@ fn write_book(
             page_formats.len() - 1
         });
         let ta = table_style(&mut styles, &odf::master_page_name(master));
-        let mut sheet = OdsStream::start(content, part.columns(), &part.name, part.format, options.clone(), styles, pictures)?;
+        let columns = part.columns(fonts, &doc.office);
+        let mut sheet = OdsStream::start(content, columns, &part.name, part.format, options.clone(), styles, pictures)?;
         sheet.anchors.push((page_anchor(index), 0, 0));
         sheet.frames = frames;
         sheet.content.push(&mut table_start(&sheet.name, &ta))?;
         sheet.content.push(&mut sheet.piece)?;
         for page in part.pages {
-            sheet.add_page(&page.items, fonts, Some(&book_links))?;
+            sheet.add_page(&page.items, fonts, Some(&book_links), None)?;
         }
         sheet.close()?;
         sheet.content.push(&mut "</table:table>\n".to_owned())?;

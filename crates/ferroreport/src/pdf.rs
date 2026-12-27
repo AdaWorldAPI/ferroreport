@@ -351,11 +351,29 @@ fn spans(rows: &mut [Node]) {
     }
 }
 
+/// Puts the links that lie exactly over a cell in it: the link of a cell that is a text alone
+/// comes before the text, not inside it.
+fn links_in_cells(kids: Vec<Node>) -> Vec<Node> {
+    let over = |link: &Node, cell: &Node| {
+        [(link.x, cell.x), (link.y, cell.y), (link.w, cell.w), (link.h, cell.h)].iter().all(|(a, b)| (a - b).abs() < 0.5)
+    };
+    let mut out: Vec<Node> = Vec::with_capacity(kids.len());
+    for mut kid in kids {
+        if kid.role.is_cell() {
+            while let Some(link) = out.pop_if(|last| last.role == Role::Link && over(last, &kid)) {
+                kid.kids.push(link);
+            }
+        }
+        out.push(kid);
+    }
+    out
+}
+
 /// The cells of a table gathered into rows (cells at the same height), in order. Anything
 /// in a table that is not in a cell gets a row and a cell of its own.
 fn rows(kids: Vec<Node>) -> Vec<Node> {
     let mut out: Vec<Node> = Vec::new();
-    for kid in kids {
+    for kid in links_in_cells(kids) {
         let cell = if kid.role.is_cell() {
             kid
         } else if kid.role == Role::Row {
@@ -384,7 +402,7 @@ fn adopt(kids: Vec<Node>) -> Vec<Node> {
             out.push(Node::new(Role::Table, [f32::NAN, y, f32::NAN, f32::NAN], rows(std::mem::take(cells))));
         }
     };
-    for kid in kids {
+    for kid in links_in_cells(kids) {
         if kid.role.is_cell() {
             cells.push(kid);
         } else {
@@ -405,6 +423,16 @@ fn flatten<'a>(items: &'a [PrintItem], tagged: bool, out: &mut Vec<Draw<'a>>) {
     let mut open: Vec<(usize, bool)> = Vec::new();
     for (i, item) in items.iter().enumerate() {
         let tagging = tagged && !open.iter().any(|&(_, picture)| picture);
+        // A table's cell that is nothing but a text: the text goes in the cell.
+        let cell = match item {
+            PrintItem::Cell(info, _) if tagging && (info.field.is_some() || !info.text.trim().is_empty()) => {
+                info.tag.map(Role::of).filter(|role| role.is_cell()).map(|role| (role, [info.x, info.y, info.w, info.h]))
+            }
+            _ => None,
+        };
+        if let Some((role, at)) = cell {
+            out.push(Draw::Open(role, at));
+        }
         match item {
             PrintItem::Group(inner) => flatten(inner, tagging, out),
             PrintItem::Link(info) => out.push(Draw::Link(info)),
@@ -457,6 +485,9 @@ fn flatten<'a>(items: &'a [PrintItem], tagged: bool, out: &mut Vec<Draw<'a>>) {
                 }
             }
             other => out.push(Draw::Item(other)),
+        }
+        if cell.is_some() {
+            out.push(Draw::Close);
         }
         while open.last().is_some_and(|&(end, _)| end <= i) {
             let (_, picture) = open.pop().unwrap_or((0, false));

@@ -768,6 +768,7 @@ impl Report {
                 && name != crate::text::PARAGRAPHS
                 && name != crate::format::zone::DEFAULT_TIME_ZONE
                 && name != crate::format::locale::DEFAULT_LOCALE_PARAM
+                && !crate::fill::ordered::is_setting(name)
         })
     }
 

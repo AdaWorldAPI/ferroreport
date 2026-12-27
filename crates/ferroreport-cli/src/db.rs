@@ -39,6 +39,13 @@ fn datetime(d: chrono::NaiveDateTime) -> serde_json::Value {
     serde_json::Value::String(d.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
 }
 
+/// A decimal that is a whole number too long for a double, for the databases that take
+/// decimals as doubles: an identifier of 17 digits must reach the query as it is.
+fn long_whole(d: &str) -> Option<i64> {
+    let (whole, fraction) = d.split_once('.').unwrap_or((d, ""));
+    whole.parse::<i64>().ok().filter(|n| n.unsigned_abs() > 1 << 53 && fraction.bytes().all(|b| b == b'0'))
+}
+
 /// Connections kept for the next query.
 struct Pool<C> {
     idle: Mutex<Vec<C>>,
@@ -113,7 +120,10 @@ fn sqlite_value(v: &SqlValue) -> rusqlite::types::Value {
         SqlValue::Bool(b) => V::Integer(*b as i64),
         SqlValue::Int(i) => V::Integer(*i),
         SqlValue::Float(f) => V::Real(*f),
-        SqlValue::Decimal(d) => d.parse::<f64>().map(V::Real).unwrap_or_else(|_| V::Text(d.clone())),
+        SqlValue::Decimal(d) => match long_whole(d) {
+            Some(n) => V::Integer(n),
+            None => d.parse::<f64>().map(V::Real).unwrap_or_else(|_| V::Text(d.clone())),
+        },
         SqlValue::Text(s) => V::Text(s.clone()),
         SqlValue::DateTime(d) => V::Text(d.format("%Y-%m-%d %H:%M:%S").to_string()),
         SqlValue::Bytes(b) => V::Blob(b.clone()),
@@ -638,9 +648,10 @@ impl Connection for SqlServer {
                         SqlValue::Bool(b) => query.bind(*b),
                         SqlValue::Int(i) => query.bind(*i),
                         SqlValue::Float(f) => query.bind(*f),
-                        SqlValue::Decimal(d) => match d.parse::<f64>() {
-                            Ok(f) => query.bind(f),
-                            Err(_) => query.bind(d.clone()),
+                        SqlValue::Decimal(d) => match (long_whole(d), d.parse::<f64>()) {
+                            (Some(n), _) => query.bind(n),
+                            (_, Ok(f)) => query.bind(f),
+                            _ => query.bind(d.clone()),
                         },
                         SqlValue::Text(s) => query.bind(s.clone()),
                         SqlValue::DateTime(d) => query.bind(*d),

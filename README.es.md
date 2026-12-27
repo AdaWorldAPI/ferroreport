@@ -21,13 +21,14 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
 [Descargas](https://github.com/cristianEncarnacion/ferroreport/releases) ·
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport)
 
-> Estado: **estable desde la 1.0; la última versión es la 1.11.0** ([qué trajo cada versión](CHANGELOG.md)).
-> Las 48 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
+> Estado: **estable desde la 1.0; la última versión es la 1.12.0** ([qué trajo cada versión](CHANGELOG.md)).
+> Las 109 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
 > imágenes (también SVG), subreportes, tablas, listas, crosstabs, códigos QR, PDF417, Barbecue
 > y de barras, enlaces, texto con formato y varias columnas; los gráficos se dibujan como los
-> dibuja JasperReports 7 (21 de sus 24 muestras de gráficos salen iguales). Las 49 que ambos
-> motores pueden exportar dan el mismo Excel y CSV, las
-> 51 pasan las pruebas PDF/UA-1, PDF/A-2a, PDF/A-3b y PDF/A-2b (firmado) de veraPDF, y las
+> dibuja JasperReports 7 (21 de sus 24 muestras de gráficos salen iguales). De las 117 que ambos
+> motores pueden exportar, 116 dan el mismo Excel y CSV (la otra usa
+> [separación silábica](README.md#how-output-is-verified), que JasperReports no hace), todas
+> pasan las pruebas PDF/UA-1, PDF/A-2a, PDF/A-3b y PDF/A-2b (firmado) de veraPDF, y las
 > muestras del propio JasperReports se comparan contra 6.20.6 y 7.1.1. `ferroreport doctor` te
 > dice si todo lo de tu plantilla está soportado; lo que aún falta está en
 > [compatibilidad](README.md#compatibility). Desde la 1.0 las versiones siguen
@@ -40,8 +41,9 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   las páginas salen sin acumularse: un reporte de un millón de filas usa la memoria de uno de
   diez.
 - **Salida idéntica.** Cada fixture se renderiza con los dos motores y se compara píxel por
-  píxel: hoy los 48 comparables salen idénticos. Sus exportaciones a Excel y CSV se comparan
-  celda por celda, y las 49 coinciden.
+  píxel: hoy los 109 comparables salen idénticos. Sus exportaciones a Excel y CSV se comparan
+  celda por celda: 116 de 117 coinciden; la otra usa separación silábica, que JasperReports no
+  hace.
 - **PDF, Excel, Word, PowerPoint, OpenDocument, CSV y HTML.** La misma plantilla da un PDF
   (etiquetado para lectores de pantalla si quieres, PDF/UA-1), un `.xlsx` armado como el de
   JasperReports (celdas combinadas, fuentes, rellenos, bordes, alturas de fila, imágenes y
@@ -151,7 +153,7 @@ página se escribe apenas se termina, así que puede ser mucho más grande que l
 `--max-pages`, `--max-rows` y `--timeout` detienen un reporte que crece más de lo esperado
 (`--max-rows` cuenta también las filas de subreportes y datasets, y detiene un resumen sobre un
 millón de filas, que imprime una sola página). Los valores se convierten a la clase que declara cada campo (`BigDecimal`, fechas
-ISO-8601 a `java.util.Date`, arreglos anidados a `java.util.List`, base64 a `byte[]`, etc.).
+ISO-8601 a `java.util.Date`, `"10:30:00"` a `java.sql.Time`, arreglos anidados a `java.util.List`, base64 a `byte[]`, etc.).
 
 Las imágenes y subreportes se buscan junto a la plantilla (agrega más carpetas con
 `--resources CARPETA`). Un subreporte que apunta a `lineas.jasper` se renderiza desde
@@ -243,7 +245,7 @@ que el JRXML, se puede escribir sin diseñador, y sus reportes son accesibles po
 Para hacer una plantilla sin escribirla, usa el **[diseñador](https://cristianencarnacion.github.io/ferroreport/designer/)**: corre en el
 navegador (no se sube nada), en español o en inglés: muestra los campos de una muestra de tus
 datos, te deja arrastrarlos a la página y darles estilo, escribe los textos con sus campos como
-`Factura {number}`, sin código, enseña el PDF en su vista previa, lo descarga en PDF, Excel o
+`Factura {number}`, sin código, agrupa las filas, agrega códigos de barras y QR, enseña el PDF en su vista previa, lo descarga en PDF, Excel o
 Word, y guarda `.ferro` y `.jrxml`.
 
 ```text
@@ -357,6 +359,16 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   desplegables, casillas y botones de opción.
 - Estilos con herencia y estilos condicionales, texto justificado, `isRemoveLineWhenBlank`,
   `isPrintRepeatedValues`, grupos, variables y tiempos de evaluación.
+- Todo lo que dice dónde va un grupo en la página, también en subreportes y tablas: que no se
+  parta (`keepTogether`), en página o columna nueva, numerando desde 1, con su encabezado de nuevo
+  en cada página o columna, con un mínimo de espacio o de filas donde empieza, con el pie junto a
+  su última fila (`preventOrphanFooter`) o al fondo de la página (`footerPosition`).
+- Filas ordenadas antes de llenar el reporte (`<sortField>`, por campos y variables; los textos
+  como en un diccionario, con la ñ después de la n en español; en otros idiomas las letras con
+  acento pueden quedar en otro orden que en JasperReports), luego filtradas
+  (`<filterExpression>`) y hasta `REPORT_MAX_COUNT`, también en los subdatasets de tablas, listas,
+  gráficos y crosstabs. Ordenar necesita todas las filas en memoria; sin `<sortField>` se siguen
+  leyendo una a una.
 - Propiedades de estilo en los elementos (`net.sf.jasperreports.style.*`), fijas o con una
   expresión que se evalúa al llenar el elemento: negativos en rojo, filas de colores, celdas de
   crosstab sombreadas según su valor (con `java.awt.Color` y `JRColorUtil`). Van por encima del
@@ -411,15 +423,19 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   formato, el texto entre comillas y la moneda del locale incluidos (`¤#,##0.00` en `es_DO` es
   `"RD$"#,##0.00`), o el de `net.sf.jasperreports.export.xls.pattern`. También las propiedades
   de Excel de JasperReports: fórmulas (`net.sf.jasperreports.export.xls.formula`, fija o con
-  `<propertyExpression>`, por ejemplo `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`), autofiltro
-  (`...xls.auto.filter`: `Start`, `End`), filas y columnas inmovilizadas (`...freeze.row.edge`,
-  `...freeze.column.edge` en un elemento de la primera página, o `...freeze.row` y
-  `...freeze.column` en el reporte) y columnas tan anchas como su texto más ancho
-  (`...auto.fit.column`). Los estilos son SpreadsheetML válido para el validador del Open XML SDK
+  `<propertyExpression>`, por ejemplo `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`; con
+  `ferroreport.export.xls.formula.values="false"` en el reporte van sin el valor guardado y
+  LibreOffice las calcula al abrir), autofiltro hasta la última fila del detalle, sin los
+  totales (`...xls.auto.filter`: `Start`, `End`), filas y columnas inmovilizadas
+  (`...freeze.row.edge`, `...freeze.column.edge` en el primer elemento que lo pida, en cualquier
+  página, o `...freeze.row` y `...freeze.column` en el reporte) y columnas tan anchas como su
+  texto más ancho, medido con su fuente, textos combinados incluidos (`...auto.fit.column`). Los estilos son SpreadsheetML válido para el validador del Open XML SDK
   (#298).
 - `isIgnorePagination="true"` (o el parámetro `IS_IGNORE_PAGINATION`, que gana) llena el reporte
   en una sola página tan alta como su contenido, como JasperReports: en Excel, un solo bloque
-  de filas con los encabezados una vez.
+  de filas con los encabezados una vez. En un libro de reportes, cada parte es una página. No
+  tiene límite de altura: Excel y ODS se escriben mientras se llenan, y CSV y HTML solo tienen en
+  memoria su propio texto; los demás formatos, y los libros, tienen la página completa.
 - Crosstabs (tablas cruzadas): grupos de filas y columnas con totales al inicio o al final,
   varias medidas (suma, conteo, promedio, máximo, mínimo...), porcentajes del total general,
   orden por totales (`orderByExpression`), totales con `$V{medida_grupo_ALL}`,
@@ -437,17 +453,25 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   marcados `h1` a `h6` con los estilos *Título 1* a *Título 6* de Word (el panel de navegación y
   el índice los encuentran; `ferroreport.export.docx.toc="true"` pone un índice al inicio);
   listas reales (líneas que empiezan con viñeta o número, y textos con
-  `ferroreport.export.docx.list` `bullet` o `number`); tablas reales de Word con la fila de
-  encabezado repetida en cada página, e imágenes en su propio párrafo. Se llena como una sola
-  página (como con `isIgnorePagination`) y Word pagina el texto.
+  `ferroreport.export.docx.list` `bullet` o `number`); tablas reales de Word con los anchos,
+  alturas, rellenos, bordes y fondos del reporte y la fila de encabezado repetida en cada página;
+  enlaces y marcadores; líneas, rectángulos y marcos como bordes y fondos; e imágenes. El
+  encabezado y el pie de página son los de Word, con campos `PAGE` y `NUMPAGES`; si sus valores
+  cambian a lo largo del reporte (un total de página, un campo de la fila) se quedan en el texto,
+  una vez. Se llena como una sola página (como con `isIgnorePagination`) y Word pagina el texto:
+  el número de páginas que devuelve ferroreport es una estimación. Las elipses, las líneas
+  inclinadas y las esquinas redondeadas no salen.
 - Exportación a PowerPoint (`.pptx`) como la de JasperReports: una diapositiva del tamaño de la
   página por cada página, cada texto un cuadro de texto con sus fuentes, colores, alineación,
   relleno y rotación, los rectángulos, elipses y líneas como formas, y las imágenes, gráficos y
   códigos de barras como imágenes. Los bordes distintos en cada lado se dibujan como líneas y
   los enlaces a una página o un ancla del reporte saltan a su diapositiva (el exportador de
   Jasper deja ambos fuera). Con `ferroreport.export.pptx.notes="true"` un texto va a las notas
-  del orador de su diapositiva; con `ferroreport.export.pptx.tables="true"` en el reporte, las
-  filas de textos con las mismas columnas son tablas nativas de PowerPoint; y
+  del orador de su diapositiva; con `ferroreport.export.pptx.tables="true"` en el reporte, los
+  componentes de tabla, los crosstabs y las filas de textos que forman una tabla son tablas
+  nativas de PowerPoint, con celdas combinadas donde un encabezado o un total abarca varias
+  columnas o filas; `ferroreport.export.pptx.table` (`"true"` o `"false"`) en una banda, un frame,
+  una tabla o un texto dice si es o no una tabla, sin depender de la detección; y
   `ferroreport.export.pptx.theme.*` (colores `dk1` ... `accent6`, `font.major`, `font.minor`,
   `name`, `background`) da el tema de la diapositiva maestra. Aún no: las propiedades
   `net.sf.jasperreports.export.pptx.*` de JasperReports.
@@ -612,7 +636,7 @@ que la respuesta honesta a "¿cuál uso?" depende de lo que hagas.
 | Reportes de datos: grupos, totales, "página X de Y", crosstabs, gráficos, un millón de filas | **ferroreport** o JasperReports | Bandas, grupos, variables y valores tardíos son de lo que está hecho el formato; las filas entran y las páginas salen sin acumularse (un millón de filas en 19 MB). En Typst eso lo programas tú, y el documento se arma en memoria |
 | Una plantilla a PDF, Excel, Word, PowerPoint, OpenDocument, CSV y HTML | **ferroreport**, JasperReports, Carbone | Typst escribe PDF, PNG y SVG (HTML es experimental), no hojas de cálculo ni Word |
 | Plantillas que diseña gente de negocio en Word o LibreOffice | **Carbone** | Las plantillas salen de Jaspersoft Studio, se escriben como texto o se hacen en su [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), una primera versión que corre en el navegador |
-| Diseñador visual, visores, servidor de reportes, tableros | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio y Server | Un primer [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), sencillo (campos, textos, formas, imágenes, estilos; aún sin gráficos, tablas ni grupos); nada de lo demás todavía |
+| Diseñador visual, visores, servidor de reportes, tableros | **Telerik, DevExpress, Stimulsoft**, Jaspersoft Studio y Server | Un primer [diseñador](https://cristianencarnacion.github.io/ferroreport/designer/), sencillo (campos, textos, formas, imágenes, estilos, grupos, códigos de barras; aún sin gráficos ni tablas); nada de lo demás todavía |
 | Páginas que ya tienes en HTML y CSS | **Chromium** (Gotenberg, Puppeteer), WeasyPrint | Un navegador por documento es pesado y no sabe de totales por página ni de bandas |
 | PDF para archivo y reguladores, en código abierto | **ferroreport**, Typst | PDF/UA-1 y PDF/A-2/3 verificados con veraPDF en cada cambio, adjuntos (facturas PDF/A-3), cifrado AES-256; Typst también escribe PDF/A y PDF/UA-1. JasperReports 7 sacó su etiquetado de PDF más reciente de la edición gratuita |
 | Plantillas que suben tus propios clientes | **ferroreport**, Typst | Las expresiones vienen de una lista cerrada y nada se deserializa; JasperReports compila las plantillas a Java |
@@ -661,9 +685,9 @@ códigos de barras y un formato de plantilla propio. Lo que viene, en versiones 
 
 - **Un diseñador visual** en el navegador, para `.ferro` y JRXML: la [primera versión](https://cristianencarnacion.github.io/ferroreport/designer/)
   ya está disponible. Arrastras los campos de tus datos a las bandas, agregas textos, líneas,
-  formas e imágenes, les das estilo, ves el PDF mientras trabajas y guardas `.ferro` o `.jrxml`.
-  Lo próximo: grupos, gráficos, tablas, códigos de barras y subreportes, seleccionar varias
-  partes a la vez y guías de alineación. Mientras tanto Jaspersoft Studio sirve para las
+  formas, imágenes, códigos de barras y QR, les das estilo, agrupas las filas, seleccionas varias
+  partes y las alineas, ves el PDF mientras trabajas y guardas `.ferro` o `.jrxml`.
+  Lo próximo: totales por grupo, gráficos, tablas y subreportes, y guías de alineación. Mientras tanto Jaspersoft Studio sirve para las
   plantillas, y para `.ferro` la extensión de VS Code lo resalta y `render --watch` lo vuelve a
   renderizar cada vez que guardas.
 - **Texto de cualquier escritura, lo que falta:** el árabe y el hebreo ya van de derecha a
@@ -671,8 +695,9 @@ códigos de barras y un formato de plantilla propio. Lo que viene, en versiones 
   forma (ver Text en la tabla de compatibilidad del README en inglés), y los caracteres que le
   faltan a la fuente elegida se pueden dibujar con otra (conjuntos de fuentes con `--font-set` o
   de una extensión de fuentes de JasperReports en una carpeta de recursos, y `--font-fallback`) y el texto simple se puede separar en sílabas al final de la línea
-  (`ferroreport.text.hyphenate`); falta un diccionario para cortar líneas en tailandés, lao,
-  jemer y birmano, y separar en sílabas el texto con formato (styled y HTML). El motor de
+  (`ferroreport.text.hyphenate`). Las líneas en tailandés, lao, jemer y birmano, que no ponen
+  espacios entre palabras, se cortan entre palabras con los diccionarios de ICU; falta separar en
+  sílabas el texto con formato (styled y HTML). El motor de
   composición es harfrust, el port a Rust que mantiene el proyecto HarfBuzz (reemplazó a
   rustybuzz, que ya no se mantiene).
 - **Los últimos gráficos píxel por píxel:** la etiqueta de valor del medidor, y el estilo de JFreeChart de

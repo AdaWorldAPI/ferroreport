@@ -633,10 +633,9 @@ fn logic(mut items: Vec<Item>) -> Result<Vec<Item>> {
                     let list = item.text.take().ok_or_else(|| err(line, "`each` needs a list: each : $F{lines}"))?;
                     *n += 1;
                     let name = format!("each{n}");
-                    let (declared, parts): (Vec<Item>, Vec<Item>) = item
-                        .kids
-                        .into_iter()
-                        .partition(|k| matches!(k.head.as_str(), "field" | "variable" | "parameter" | "sortField" | "group"));
+                    let (declared, parts): (Vec<Item>, Vec<Item>) = item.kids.into_iter().partition(|k| {
+                        matches!(k.head.as_str(), "field" | "variable" | "parameter" | "sortField" | "filterExpression" | "group")
+                    });
                     datasets.push(plain("dataset", vec![Token::Word(name.clone())], None, declared));
                     let source = if list.trim_start().starts_with("new ") {
                         list
@@ -1626,6 +1625,8 @@ fn walk_expressions(n: &mut Node, scope: Option<String>, rewrite: bool, found: &
     if let Some(i) = n.attrs.iter().position(|(k, _)| k == IMPLIED) {
         let (_, names) = n.attrs.remove(i);
         found.extend(names.split(' ').map(|s| (scope.clone(), s.to_string())));
+    } else if n.name == "sortField" && n.attr("type") != Some("Variable") {
+        found.extend(n.attr("name").map(|name| (scope.clone(), name.to_string())));
     } else if rewrite && (n.name == "expression" || n.name.ends_with("Expression")) {
         if let Some((text, names)) = short_refs(&n.text) {
             n.text = text;
@@ -1841,7 +1842,10 @@ impl Writer {
         let mut text = None;
         let leaf = children.is_empty();
         match main_text(&n.name, kind, parent) {
-            Some("") if leaf && !n.text.is_empty() => text = Some(n.text.clone()),
+            // (What an empty band or section has inside is only the XML's line breaks.)
+            Some("") if leaf && !n.text.is_empty() && !band_like && !SECTIONS.contains(&n.name.as_str()) => {
+                text = Some(n.text.clone())
+            }
             Some(child) if !child.is_empty() => {
                 if let Some(i) = children.iter().position(|c| c.name == child && c.attrs.is_empty() && c.children.is_empty()) {
                     // The main child goes on this line only if it would be read back first.
@@ -1993,6 +1997,15 @@ report "Employees" lang=en
         // The renderer reads the format directly.
         let direct = crate::jrxml::parse_report(EMPLOYEES).unwrap();
         assert_eq!(format!("{:?}", direct.detail), format!("{:?}", report.detail));
+    }
+
+    /// The line breaks inside an empty band are not a text of the band.
+    #[test]
+    fn empty_bands_have_no_text() {
+        let x = "<jasperReport name=\"t\">\n\t<group name=\"g\">\n\t\t<expression>$F{a}</expression>\n\t\t<groupHeader>\n\t\t\t<band height=\"20\"/>\n\t\t</groupHeader>\n\t\t\
+                 <groupFooter>\n\t\t\t<band height=\"0\">\n\t\t\t</band>\n\t\t</groupFooter>\n\t</group>\n\t<title height=\"10\">\n\t</title>\n</jasperReport>";
+        let f = from_jrxml(x).unwrap();
+        assert!(f.contains("    groupHeader 20\n    groupFooter 0\n") && f.contains("  title 10\n"), "{f}");
     }
 
     #[test]
