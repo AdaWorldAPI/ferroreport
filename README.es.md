@@ -22,11 +22,11 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport)
 
 > Estado: **estable desde la 1.0; la última versión es la 1.11.0** ([qué trajo cada versión](CHANGELOG.md)).
-> Las 91 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
+> Las 92 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
 > imágenes (también SVG), subreportes, tablas, listas, crosstabs, códigos QR, PDF417, Barbecue
 > y de barras, enlaces, texto con formato y varias columnas; los gráficos se dibujan como los
-> dibuja JasperReports 7 (21 de sus 24 muestras de gráficos salen iguales). De las 97 que ambos
-> motores pueden exportar, 94 dan el mismo Excel y CSV y tres difieren en
+> dibuja JasperReports 7 (21 de sus 24 muestras de gráficos salen iguales). De las 98 que ambos
+> motores pueden exportar, 95 dan el mismo Excel y CSV y tres difieren en
 > [puntos conocidos](README.md#how-output-is-verified), las
 > 51 pasan las pruebas PDF/UA-1, PDF/A-2a, PDF/A-3b y PDF/A-2b (firmado) de veraPDF, y las
 > muestras del propio JasperReports se comparan contra 6.20.6 y 7.1.1. `ferroreport doctor` te
@@ -41,8 +41,8 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   las páginas salen sin acumularse: un reporte de un millón de filas usa la memoria de uno de
   diez.
 - **Salida idéntica.** Cada fixture se renderiza con los dos motores y se compara píxel por
-  píxel: hoy los 91 comparables salen idénticos. Sus exportaciones a Excel y CSV se comparan
-  celda por celda: 94 de 97 coinciden, y las otras tres difieren solo en puntos conocidos (la
+  píxel: hoy los 92 comparables salen idénticos. Sus exportaciones a Excel y CSV se comparan
+  celda por celda: 95 de 98 coinciden, y las otras tres difieren solo en puntos conocidos (la
   separación silábica, que JasperReports no hace, y el texto de algunas listas HTML).
 - **PDF, Excel, Word, PowerPoint, OpenDocument, CSV y HTML.** La misma plantilla da un PDF
   (etiquetado para lectores de pantalla si quieres, PDF/UA-1), un `.xlsx` armado como el de

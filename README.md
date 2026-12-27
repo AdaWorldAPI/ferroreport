@@ -22,10 +22,10 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Leer en español](README.es.md)
 
 > Status: **stable since 1.0; the latest release is 1.11.0** ([what each release brought](CHANGELOG.md)).
-> All 91 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
+> All 92 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
-> the same). Of the 97 both engines can export, 94 give the same Excel and CSV files and three differ
+> the same). Of the 98 both engines can export, 95 give the same Excel and CSV files and three differ
 > in [known places](#how-output-is-verified), all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
 > (signed) PDF/A-2b checks, and JasperReports' own samples are checked against 6.20.6 and
 > 7.1.1. `ferroreport doctor` tells you whether everything in your template is supported; what
@@ -638,7 +638,7 @@ chart, XChart, a generic element).
 `tools/compare.py` renders every template in `fixtures/` with JasperReports 6.20.6 and with
 ferroreport, rasterizes both PDFs and compares them pixel by pixel. A fixture matches when fewer
 than 0.15% of the inked pixels differ (font anti-aliasing noise); most match exactly. Today all
-91 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
+92 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
 [JasperReports workflow](.github/workflows/jasper.yml) runs the comparison, against JasperReports
 itself, on every pull request. Barcode geometry is also checked bar by bar against barcode4j itself
 (`crates/ferroreport/tests/barcode4j.rs`) and against Barbecue (`crates/ferroreport/tests/data/barbecue.txt`: 115
@@ -648,7 +648,7 @@ barcodes of every type as Barbecue draws them for JasperReports).
 XLSX and CSV, and the worksheet XML, the styles XML and the CSV text must be byte for byte the
 same (once the alpha of colors and the order of font properties, which do not show, are put in one
 form), and every picture anchored to the same cells. The workflow runs it on every pull request
-too. Of the 97 fixtures it can compare (48-sql needs a JDBC driver for the reference), 94 are the
+too. Of the 98 fixtures it can compare (48-sql needs a JDBC driver for the reference), 95 are the
 same, and three are but for a known difference, which the tool names and leaves out of the
 comparison:
 
@@ -779,6 +779,7 @@ not compared with Jasper's.
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
 | 97-frame-draw-borders | Frames with padding and `borderSplitType="DrawBorders"` that split over three pages: the top and bottom borders are drawn on every piece | identical (6.20.6) |
 | 98-frame-continuation | A row whose framed text goes on over the next page: the gap under the frame is kept there | identical (6.20.6) |
+| 113-lines-and-empty-texts | Lines in a colored frame, opaque (as they are without a `mode`), transparent and with a color of their own, texts on opaque white and on nothing, and empty texts: what decides the cells of a worksheet and the rows of a CSV | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,
