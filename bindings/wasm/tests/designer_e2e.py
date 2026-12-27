@@ -398,6 +398,7 @@ with sync_playwright() as p:
     ok(tpl() == two, "Cancel leaves it")
     pg.get_by_role("button", name="Remove this group").click()
     ask.get_by_role("button", name="Remove this group").click()
+    pg.wait_for_timeout(300)  # the dialog answers after it closes
     ok([g[0] for g in groups()] == ["Town"], "then it is gone")
     undo_button.click()
     ok(tpl() == two, "undo brings it back, in one step")
