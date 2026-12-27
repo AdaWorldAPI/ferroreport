@@ -103,7 +103,8 @@ pub fn render(template: &str, data: JsValue, params: JsValue, options: JsValue) 
 }
 
 /// Like `render`, returning `{ bytes: Uint8Array, pages: number, rows: number }`: the file,
-/// its number of pages (slides in PowerPoint) and the rows read, in one call.
+/// its number of pages (slides in PowerPoint; an estimate for a Word document that flows) and
+/// the rows read, in one call.
 #[wasm_bindgen(js_name = renderDocument)]
 pub fn render_document(template: &str, data: JsValue, params: JsValue, options: JsValue) -> Result<JsValue, JsError> {
     let (mut r, rows, params, format) = renderer(data, params, &options)?;

@@ -420,13 +420,22 @@ true` (HTTP), or the template's `ferroreport.export.docx.flow="true"`.
   opens the file).
 - Lines that start with a bullet or a number (HTML lists), and texts with
   `ferroreport.export.docx.list` (`bullet` or `number`), are Word lists.
-- Two or more rows of texts with the same columns are a Word table, its heading row (texts
-  tagged `th`, or a bold row) repeated on each page. Other texts side by side are one
-  paragraph with tab stops. Images, charts and barcodes are pictures in their own paragraph.
-- A flowing document is filled as one page, as with `isIgnorePagination`, so the page header
-  and footer appear once and Word paginates the text (pass `IS_IGNORE_PAGINATION: false` to
-  keep the report's pages; a table that goes on over the next page then goes on in the same
-  Word table).
+- Rows of elements side by side are Word tables with the report's column widths, row heights,
+  padding, borders and backgrounds, their heading row (texts tagged `th`, or a bold row)
+  repeated on each page. Short texts side by side on a single line are one paragraph with tab
+  stops. Images, charts and barcodes are pictures in their own paragraph or cell.
+- The page header and footer are Word's, with `PAGE` and `NUMPAGES` fields for the page number
+  and the total (`$V{PAGE_NUMBER}`, also with `evaluationTime="Report"`), and a different first
+  page when the report has one. When their values change along the report (a page total, a field
+  of the row), they stay in the text, once. A `lastPageFooter` is at the end of the text, as Word
+  has none, and the page footer is on the last page too. The `background` is a picture behind
+  the text.
+- Links are `HYPERLINK` fields and anchors are bookmarks. Lines, rectangles and frames are
+  borders and backgrounds; ellipses, slanted lines and rounded corners are left out.
+- A flowing document is filled as one page, as with `isIgnorePagination`, and Word paginates the
+  text (pass `IS_IGNORE_PAGINATION: false` to keep the report's pages; a table that goes on over
+  the next page then goes on in the same Word table). The number of pages ferroreport returns is
+  an estimate from the heights of what it writes: Word decides, with its own fonts.
 
 ### OpenDocument (ODS and ODT)
 

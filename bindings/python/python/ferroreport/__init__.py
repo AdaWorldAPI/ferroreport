@@ -194,7 +194,7 @@ def render(
         "fill", "accessibility", "assemble" or "all", as a list or separated by commas) is
         what readers allow without `owner_password`.
     docx_flow: in Word, write a document that flows as text (paragraphs, Word headings,
-        lists and tables) instead of a table per page.
+        lists and tables, Word's page header and footer) instead of a table per page.
     fonts: TrueType or OpenType fonts for this render, by the family name templates use:
         dicts {"family": "Inter", "data": bytes or path, "bold": False, "italic": False}.
     """
@@ -259,7 +259,8 @@ def render_document(
     fonts: Optional[Iterable[Any]] = None,
 ) -> dict:
     """Like render(), returning {"bytes": the file, "pages": its pages (slides in
-    PowerPoint), "rows": the rows read} in one call."""
+    PowerPoint; an estimate for a Word document that flows), "rows": the rows read} in one
+    call."""
     source, dirs, mem = _prepare(template, resources, resource_dirs)
     spooled = _Spooled(data) if _is_stream(data) else None
     try:

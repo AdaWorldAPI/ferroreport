@@ -18,6 +18,8 @@ const ROOTS: &[(&str, &str)] = &[
     ("wordprocessingml.styles+xml", "w:styles"),
     ("wordprocessingml.settings+xml", "w:settings"),
     ("wordprocessingml.numbering+xml", "w:numbering"),
+    ("wordprocessingml.header+xml", "w:hdr"),
+    ("wordprocessingml.footer+xml", "w:ftr"),
     ("presentationml.presentation.main+xml", "p:presentation"),
     ("presentationml.slide+xml", "p:sld"),
     ("presentationml.slideMaster+xml", "p:sldMaster"),
@@ -286,9 +288,27 @@ const ORDERS: &[(&str, &[&str])] = &[
         "w:tcBorders",
         &["w:top", "w:left", "w:start", "w:bottom", "w:right", "w:end", "w:insideH", "w:insideV", "w:tl2br", "w:tr2bl"],
     ),
+    ("w:pBdr", &["w:top", "w:left", "w:bottom", "w:right", "w:between", "w:bar"]),
+    ("w:tcMar", &["w:top", "w:start", "w:left", "w:bottom", "w:end", "w:right"]),
+    (
+        "wp:anchor",
+        &[
+            "wp:simplePos",
+            "wp:positionH",
+            "wp:positionV",
+            "wp:extent",
+            "wp:effectExtent",
+            "wp:wrapNone",
+            "wp:docPr",
+            "wp:cNvGraphicFramePr",
+            "a:graphic",
+        ],
+    ),
+    ("pic:blipFill", &["a:blip", "a:srcRect", "a:tile", "a:stretch"]),
     ("w:tbl", &["w:tblPr", "w:tblGrid", "w:tr"]),
     ("w:tr", &["w:tblPrEx", "w:trPr", "w:tc"]),
-    ("w:tc", &["w:tcPr", "w:p", "w:tbl"]),
+    // Paragraphs and tables in any order: `check_order` takes both as `w:p`.
+    ("w:tc", &["w:tcPr", "w:p"]),
     (
         "w:sectPr",
         &[
@@ -378,10 +398,29 @@ fn check_order(node: &crate::xml::Node, path: &str, errors: &mut Vec<String>) {
     if let Some((_, order)) = ORDERS.iter().find(|(name, _)| *name == node.name) {
         let mut last = 0;
         for child in &node.children {
-            match order.iter().position(|n| *n == child.name) {
+            let name = if node.name == "w:tc" && child.name == "w:tbl" { "w:p" } else { child.name.as_str() };
+            match order.iter().position(|n| *n == name) {
                 Some(i) if i >= last => last = i,
                 Some(_) => errors.push(format!("{path}: <{}> comes too late in <{}>", child.name, node.name)),
                 None => errors.push(format!("{path}: <{}> is not a child of <{}>", child.name, node.name)),
+            }
+        }
+    }
+    // Word calls a file whose cells, headers or footers do not end with a paragraph damaged.
+    if matches!(node.name.as_str(), "w:tc" | "w:hdr" | "w:ftr") && node.children.last().is_none_or(|c| c.name != "w:p") {
+        errors.push(format!("{path}: a <{}> does not end with a paragraph", node.name));
+    }
+    // Every row of a table has cells for all of its columns.
+    if node.name == "w:tbl" {
+        let columns = node.children_named("w:tblGrid").flat_map(|g| g.children_named("w:gridCol")).count();
+        for row in node.children_named("w:tr") {
+            let span = |cell: &crate::xml::Node| -> usize {
+                let span = cell.children_named("w:tcPr").flat_map(|p| p.children_named("w:gridSpan")).next();
+                span.and_then(|s| s.attr("w:val")).and_then(|v| v.parse().ok()).unwrap_or(1)
+            };
+            let cells: usize = row.children_named("w:tc").map(span).sum();
+            if cells != columns {
+                errors.push(format!("{path}: a row of {cells} columns in a table of {columns}"));
             }
         }
     }
@@ -695,4 +734,322 @@ fn ignoring_pagination_writes_one_sheet_block() {
     // The template's Excel settings apply to a report without pages too.
     assert!(sheet.contains("state=\"frozen\"") && sheet.contains("<autoFilter "), "{sheet}");
     assert!(sheet.contains("<v>199.0</v>"), "numbers are numbers");
+}
+
+/// Renders a template (its bands, between the opening tag and the closing one) as a flowing
+/// Word document: its parts and its estimated pages.
+fn flowing(bands: &str, rows: &serde_json::Value, params: serde_json::Value) -> (HashMap<String, String>, usize) {
+    let template = format!(
+        r#"<jasperReport name="f" pageWidth="400" pageHeight="400" columnWidth="360" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+  <property name="ferroreport.export.docx.flow" value="true"/>{bands}</jasperReport>"#
+    );
+    let done = Renderer::new().render_document_json(&template, rows, &params, Format::Docx).unwrap();
+    let errors = validate(&done.bytes);
+    assert!(errors.is_empty(), "{errors:#?}");
+    (parts_of(&done.bytes), done.pages)
+}
+
+fn numbered_rows(n: usize) -> serde_json::Value {
+    json!((0..n).map(|i| json!({ "a": format!("Fila {i}"), "b": i })).collect::<Vec<_>>())
+}
+
+const FIELDS: &str = r#"<field name="a" class="java.lang.String"/><field name="b" class="java.lang.Integer"/>"#;
+const DETAIL: &str = r#"<detail><band height="20">
+  <textField><reportElement x="0" y="0" width="200" height="20"/><textFieldExpression><![CDATA[$F{a}]]></textFieldExpression></textField>
+  <textField><reportElement x="200" y="0" width="160" height="20"/><textFieldExpression><![CDATA[$F{b}]]></textFieldExpression></textField>
+</band></detail>"#;
+
+/// The text of a part, a space between its paragraphs, without the codes of its fields.
+fn words(xml: &str) -> String {
+    let mut out = String::new();
+    for paragraph in xml.replace("<w:br/>", "<w:t> </w:t>").replace("<w:tab/>", "<w:t> </w:t>").split("</w:p>") {
+        for run in paragraph.split("<w:t").skip(1).filter(|r| r.starts_with('>') || r.starts_with(' ')) {
+            out.push_str(run.split_once('>').and_then(|(_, t)| t.split_once("</w:t>")).map_or("", |(t, _)| t));
+        }
+        out.push(' ');
+    }
+    out
+}
+
+#[test]
+fn flowing_word_links_and_bookmarks() {
+    let long = "a".repeat(60);
+    let bands = format!(
+        r##"<title><band height="100">
+  <textField hyperlinkType="Reference"><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression><![CDATA["El sitio & más"]]></textFieldExpression><hyperlinkReferenceExpression><![CDATA["https://example.com/?a=1&b=2"]]></hyperlinkReferenceExpression><hyperlinkTooltipExpression><![CDATA["Abrir"]]></hyperlinkTooltipExpression></textField>
+  <textField hyperlinkType="LocalAnchor"><reportElement x="0" y="20" width="300" height="20"/><textFieldExpression><![CDATA["Ir al final"]]></textFieldExpression><hyperlinkAnchorExpression><![CDATA["{long}"]]></hyperlinkAnchorExpression></textField>
+  <textField hyperlinkType="LocalPage"><reportElement x="0" y="40" width="300" height="20"/><textFieldExpression><![CDATA["Página 1"]]></textFieldExpression><hyperlinkPageExpression><![CDATA[1]]></hyperlinkPageExpression></textField>
+  <textField hyperlinkType="LocalPage"><reportElement x="0" y="60" width="300" height="20"/><textFieldExpression><![CDATA["Página 9"]]></textFieldExpression><hyperlinkPageExpression><![CDATA[9]]></hyperlinkPageExpression></textField>
+</band></title>
+<summary><band height="40">
+  <textField><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression><![CDATA["El final"]]></textFieldExpression><anchorNameExpression><![CDATA["{long}"]]></anchorNameExpression></textField>
+  <textField><reportElement x="0" y="20" width="300" height="20"/><textFieldExpression><![CDATA["Otra vez"]]></textFieldExpression><anchorNameExpression><![CDATA["{long}"]]></anchorNameExpression></textField>
+</band></summary>"##
+    );
+    let (parts, _) = flowing(&bands, &numbered_rows(1), json!({}));
+    let doc = &parts["word/document.xml"];
+    assert!(doc.contains(r#" HYPERLINK &quot;https://example.com/?a=1&amp;b=2&quot; "#), "{doc}");
+    assert!(doc.contains(r#"\o &quot;Abrir&quot;"#), "the tooltip");
+    // The names Word takes have at most 40 characters, the same where it leads and where it is.
+    let name = doc.split("HYPERLINK \\l &quot;").nth(1).and_then(|t| t.split("&quot;").next()).unwrap();
+    assert!(name.len() <= 40 && name.starts_with("aaaa"), "{name}");
+    assert_eq!(doc.matches(&format!("w:name=\"{name}\"")).count(), 1, "a name is given once: {doc}");
+    // The first page has a bookmark; one the document was not filled with is only a text.
+    assert!(doc.contains("w:name=\"JR_PAGE_ANCHOR_0_1\"") && doc.contains("\\l &quot;JR_PAGE_ANCHOR_0_1&quot;"));
+    assert!(words(doc).contains("Página 9") && !doc.contains("JR_PAGE_ANCHOR_0_9"));
+    assert_eq!(doc.matches("w:fldCharType=\"begin\"").count(), doc.matches("w:fldCharType=\"end\"").count());
+}
+
+/// The name of the part of a header or footer of a kind (`default`, `first`).
+fn part_of<'p>(parts: &'p HashMap<String, String>, word: &str, kind: &str) -> Option<&'p str> {
+    let doc = &parts["word/document.xml"];
+    let id = doc.split(&format!("<w:{word}Reference w:type=\"{kind}\" r:id=\"")).nth(1)?.split('"').next()?;
+    let rels = &parts["word/_rels/document.xml.rels"];
+    let target = rels.split(&format!("Id=\"{id}\"")).nth(1)?.split("Target=\"").nth(1)?.split('"').next()?;
+    Some(&parts[&format!("word/{target}")])
+}
+
+const HEADER: &str = r#"<pageHeader><band height="30"><textField><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression><![CDATA["Encabezado, hoja " + $V{PAGE_NUMBER}]]></textFieldExpression></textField></band></pageHeader>"#;
+const FOOTER: &str = r#"<pageFooter><band height="30">
+  <textField><reportElement x="0" y="5" width="200" height="20"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER} + " of "]]></textFieldExpression></textField>
+  <textField evaluationTime="Report"><reportElement x="200" y="5" width="100" height="20"/><textFieldExpression><![CDATA[$V{PAGE_NUMBER}]]></textFieldExpression></textField>
+</band></pageFooter>"#;
+
+#[test]
+fn flowing_word_has_the_page_header_and_footer_of_word() {
+    let (parts, pages) = flowing(&format!("{FIELDS}{HEADER}{DETAIL}{FOOTER}"), &numbered_rows(40), json!({}));
+    let doc = &parts["word/document.xml"];
+    assert!(!words(doc).contains("Encabezado") && !words(doc).contains("Page"), "not in the text: {}", words(doc));
+    assert!(!doc.contains("<w:titlePg/>"), "every page has the same");
+    let header = part_of(&parts, "header", "default").expect("a header");
+    assert!(header.contains("Encabezado, hoja ") && header.contains("<w:instrText xml:space=\"preserve\"> PAGE </w:instrText>"));
+    assert!(!header.contains("NUMPAGES") && !header.contains("997"), "{header}");
+    let footer = part_of(&parts, "footer", "default").expect("a footer");
+    assert!(footer.contains(" PAGE ") && footer.contains(" NUMPAGES ") && !footer.contains("887"), "{footer}");
+    // What the fields show until Word counts the pages: the estimate.
+    assert!(pages > 1 && words(footer).contains(&format!("Page 1 of {pages}")), "{pages}: {}", words(footer));
+    assert!(
+        parts["[Content_Types].xml"].contains("/word/header1.xml") && parts["[Content_Types].xml"].contains("/word/footer1.xml")
+    );
+    // The same with the report's own pages: once, not on each of them.
+    let paged =
+        flowing(&format!("{FIELDS}{HEADER}{DETAIL}{FOOTER}"), &numbered_rows(40), json!({ "IS_IGNORE_PAGINATION": false }));
+    assert!(!words(&paged.0["word/document.xml"]).contains("Encabezado"));
+    assert_eq!(paged.0["word/document.xml"].matches("<w:tbl>").count(), 1, "one table over the pages");
+    assert!(part_of(&paged.0, "header", "default").unwrap().contains(" PAGE "));
+}
+
+#[test]
+fn the_first_page_of_flowing_word_may_be_different() {
+    let title = r#"<title><band height="30"><staticText><reportElement x="0" y="0" width="300" height="20"/><text><![CDATA[El título]]></text></staticText></band></title>"#;
+    // Under a title the header is in the text of the first page, as the report prints it.
+    let (parts, _) = flowing(&format!("{FIELDS}{title}{HEADER}{DETAIL}{FOOTER}"), &numbered_rows(40), json!({}));
+    let doc = &parts["word/document.xml"];
+    assert!(doc.contains("<w:titlePg/>"));
+    let text = words(doc);
+    assert!(text.find("El título").unwrap() < text.find("Encabezado").unwrap() && text.find("Encabezado") < text.find("Fila 0"));
+    assert_eq!(words(part_of(&parts, "header", "first").unwrap()).trim(), "");
+    assert!(part_of(&parts, "header", "default").unwrap().contains("Encabezado"));
+    assert!(part_of(&parts, "footer", "first").unwrap().contains(" NUMPAGES "), "the footer is on the first page too");
+
+    // A header that the first page does not have.
+    let later = HEADER.replace(
+        "<band height=\"30\">",
+        "<band height=\"30\"><printWhenExpression><![CDATA[$V{PAGE_NUMBER} > 1]]></printWhenExpression>",
+    );
+    let (parts, _) = flowing(&format!("{FIELDS}{later}{DETAIL}"), &numbered_rows(40), json!({}));
+    assert!(!words(&parts["word/document.xml"]).contains("Encabezado"));
+    assert_eq!(words(part_of(&parts, "header", "first").unwrap()).trim(), "");
+    assert!(part_of(&parts, "header", "default").unwrap().contains(" PAGE "));
+}
+
+/// What cannot be the same on every page of Word stays in the text, once, as before.
+#[test]
+fn a_header_that_changes_with_the_page_stays_in_the_text() {
+    let header = |e: &str| HEADER.replace(r#""Encabezado, hoja " + $V{PAGE_NUMBER}"#, e);
+    let total = r#"<variable name="t" class="java.lang.Integer" resetType="Page" calculation="Sum"><variableExpression><![CDATA[$F{b}]]></variableExpression></variable>"#;
+    for (variables, e) in [
+        ("", r#"$V{PAGE_NUMBER} % 2 == 0 ? "Encabezado par" : "Encabezado impar""#),
+        ("", r#""Encabezado " + ($V{PAGE_NUMBER} + 1)"#),
+        ("", r#""Encabezado de " + $F{a}"#),
+        (total, r#""Encabezado " + $V{t}"#),
+    ] {
+        let (parts, _) = flowing(&format!("{FIELDS}{variables}{}{DETAIL}", header(e)), &numbered_rows(40), json!({}));
+        let doc = &parts["word/document.xml"];
+        assert_eq!(words(doc).matches("Encabezado").count(), 1, "{e}: {}", words(doc));
+        assert!(part_of(&parts, "header", "default").is_none(), "{e}");
+        assert!(!doc.contains("997") && !doc.contains("887"), "{e}");
+    }
+    // A field that does not change goes in the header.
+    let same = json!([{ "a": "Peña", "b": 1 }, { "a": "Peña", "b": 2 }]);
+    let (parts, _) = flowing(&format!("{FIELDS}{}{DETAIL}", header(r#""Encabezado de " + $F{a}"#)), &same, json!({}));
+    assert!(part_of(&parts, "header", "default").unwrap().contains("Encabezado de Peña"));
+}
+
+#[test]
+fn flowing_word_draws_lines_rectangles_and_frames() {
+    let pen = r##"<graphicElement><pen lineWidth="2" lineColor="#FF0000"/></graphicElement>"##;
+    let bands = format!(
+        r##"<title><band height="200">
+  <staticText><reportElement x="0" y="0" width="360" height="20"/><text><![CDATA[Sobre la línea]]></text></staticText>
+  <line><reportElement x="0" y="30" width="360" height="1"/>{pen}</line>
+  <rectangle><reportElement mode="Opaque" x="0" y="50" width="360" height="24" backcolor="#00FF00"/>{pen}</rectangle>
+  <staticText><reportElement x="10" y="52" width="100" height="20"/><text><![CDATA[Izquierda]]></text></staticText>
+  <staticText><reportElement x="200" y="52" width="100" height="20"/><text><![CDATA[Derecha]]></text></staticText>
+  <frame><reportElement mode="Opaque" x="0" y="100" width="300" height="60" backcolor="#0000FF"/><box><pen lineWidth="1"/></box>
+    <staticText><reportElement x="5" y="5" width="200" height="20"/><text><![CDATA[Uno]]></text></staticText>
+    <staticText><reportElement x="5" y="30" width="200" height="20"/><text><![CDATA[Dos]]></text></staticText>
+  </frame>
+  <rectangle><reportElement mode="Opaque" x="0" y="170" width="360" height="10" backcolor="#112233"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+</band></title>"##
+    );
+    let (parts, _) = flowing(&bands, &numbered_rows(1), json!({}));
+    let doc = &parts["word/document.xml"];
+    let rule = doc.split("<w:pBdr>").nth(1).expect("a line is the border of a paragraph");
+    assert!(rule.starts_with("<w:bottom w:val=\"single\" w:sz=\"16\""), "{rule}");
+    // One line in a rectangle: a row with its background and borders.
+    let row = doc.split("<w:tr>").find(|r| r.contains("Izquierda")).unwrap();
+    assert!(
+        row.contains("Derecha") && row.contains("w:fill=\"00FF00\"") && row.contains("<w:top w:val=\"single\" w:sz=\"16\""),
+        "{row}"
+    );
+    // Several in a frame: a table of one cell around them.
+    let frame = doc.split("w:fill=\"0000FF\"").nth(1).unwrap().split("</w:tc>").next().unwrap();
+    assert!(words(frame).contains("Uno Dos"), "{frame}");
+    // A rectangle with nothing in it takes its height.
+    let bar = doc.split("<w:tr>").find(|r| r.contains("w:fill=\"112233\"")).unwrap();
+    assert!(bar.contains("<w:trHeight w:val=\"200\" w:hRule=\"exact\"/>"), "{bar}");
+}
+
+/// Two lines to sign on are two borders, each as long as its line.
+#[test]
+fn flowing_word_keeps_lines_side_by_side_apart() {
+    let bands = r#"<title><band height="60">
+  <line><reportElement x="0" y="20" width="120" height="1"/></line><line><reportElement x="240" y="20" width="120" height="1"/></line>
+  <staticText><reportElement x="0" y="23" width="120" height="20"/><textElement textAlignment="Center"/><text><![CDATA[El cliente]]></text></staticText>
+  <staticText><reportElement x="240" y="23" width="120" height="20"/><textElement textAlignment="Center"/><text><![CDATA[La empresa]]></text></staticText>
+</band></title>"#;
+    let (parts, _) = flowing(bands, &numbered_rows(1), json!({}));
+    let doc = &parts["word/document.xml"];
+    let row = doc.split("<w:tr>").nth(1).expect("a row");
+    let cells: Vec<bool> = row.split("<w:tc>").skip(1).map(|c| c.contains("<w:top ")).collect();
+    assert_eq!(cells, [true, false, true], "{row}");
+}
+
+/// A header with values of the rows has no other end to compare in a report written page by
+/// page: each page keeps its own.
+#[test]
+fn flowing_word_page_by_page_keeps_headers_that_print_values() {
+    let header = HEADER.replace(r#""Encabezado, hoja " + $V{PAGE_NUMBER}"#, r#""Encabezado de " + $F{a}"#);
+    let (parts, _) = flowing(&format!("{FIELDS}{header}{DETAIL}"), &numbered_rows(40), json!({ "IS_IGNORE_PAGINATION": false }));
+    assert!(words(&parts["word/document.xml"]).matches("Encabezado de Fila").count() > 1);
+    assert!(part_of(&parts, "header", "default").is_none());
+}
+
+#[test]
+fn flowing_word_tables_keep_padding_and_empty_cells() {
+    let detail = r#"<detail><band height="20">
+  <textField><reportElement x="0" y="0" width="200" height="20"/><box leftPadding="6" topPadding="4"><bottomPen lineWidth="0.5"/></box><textFieldExpression><![CDATA[$F{a}]]></textFieldExpression></textField>
+  <textField isBlankWhenNull="true"><reportElement x="200" y="0" width="60" height="20"/><textFieldExpression><![CDATA[$F{b}]]></textFieldExpression></textField>
+  <textField><reportElement x="260" y="0" width="100" height="20"><printWhenExpression><![CDATA[$F{b} != null]]></printWhenExpression></reportElement><textFieldExpression><![CDATA["fin"]]></textFieldExpression></textField>
+</band></detail>"#;
+    let rows = json!([{ "a": "Uno", "b": 1 }, { "a": "Dos", "b": null }, { "a": "Tres", "b": 3 }]);
+    let (parts, _) = flowing(&format!("{FIELDS}{detail}"), &rows, json!({}));
+    let doc = &parts["word/document.xml"];
+    // `validate` checks that every row has all of its columns.
+    assert_eq!(doc.matches("<w:tbl>").count(), 1, "{doc}");
+    assert_eq!(doc.matches("<w:tr>").count(), 3);
+    assert_eq!(doc.matches("<w:gridCol ").count(), 3);
+    let cell = doc.split("<w:tc>").nth(1).unwrap();
+    assert!(cell.contains("<w:left w:w=\"120\" w:type=\"dxa\"/>"), "the padding: {cell}");
+    assert!(doc.contains("<w:trHeight w:val=\"400\" w:hRule=\"atLeast\"/>"), "rows as tall as the report's");
+}
+
+/// Word lists count from the number the report prints.
+#[test]
+fn flowing_word_lists_keep_their_numbers() {
+    let detail = r#"<detail><band height="40">
+  <textField><reportElement x="0" y="0" width="300" height="20"/><textFieldExpression><![CDATA[$V{REPORT_COUNT} + ". " + $F{a}]]></textFieldExpression></textField>
+  <staticText><reportElement x="0" y="20" width="300" height="20"/><text><![CDATA[entre dos]]></text></staticText>
+</band></detail>"#;
+    let (parts, _) = flowing(&format!("{FIELDS}{detail}"), &numbered_rows(3), json!({}));
+    let numbering = &parts["word/numbering.xml"];
+    for n in 1..=3 {
+        assert!(numbering.contains(&format!("<w:startOverride w:val=\"{n}\"/>")), "{numbering}");
+    }
+}
+
+/// The background of the report is behind the text of every page.
+#[test]
+fn flowing_word_has_the_background_behind_the_text() {
+    let background = r#"<background><band height="300"><staticText><reportElement x="0" y="100" width="360" height="40"/><text><![CDATA[BORRADOR]]></text></staticText></band></background>"#;
+    let (parts, _) = flowing(&format!("{FIELDS}{background}{DETAIL}"), &numbered_rows(40), json!({}));
+    assert!(!words(&parts["word/document.xml"]).contains("BORRADOR"));
+    let header = part_of(&parts, "header", "default").unwrap();
+    assert!(header.contains("behindDoc=\"1\"") && header.contains("descr=\"BORRADOR\""), "{header}");
+    assert!(parts.contains_key("word/_rels/header1.xml.rels"));
+}
+
+/// The pages of a flowing document are estimated from its heights: rows of the report's height
+/// on its pages.
+#[test]
+fn flowing_word_estimates_its_pages() {
+    // 360 points for text on a page: 18 rows of 20.
+    for (rows, pages) in [(1, 1), (18, 1), (19, 2), (36, 2), (90, 5)] {
+        let (_, estimated) = flowing(&format!("{FIELDS}{DETAIL}"), &numbered_rows(rows), json!({}));
+        assert_eq!(estimated, pages, "{rows} rows");
+    }
+    // The header and the footer take their room: 15 rows.
+    let (_, estimated) = flowing(&format!("{FIELDS}{HEADER}{DETAIL}{FOOTER}"), &numbered_rows(45), json!({}));
+    assert_eq!(estimated, 3);
+}
+
+/// Every fixture flows into a sound package that has all of its text: at least the words of the
+/// layout of JasperReports' exporter.
+#[test]
+fn every_fixture_flows_with_all_of_its_text() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let mut names: Vec<String> =
+        std::fs::read_dir(fixtures).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    names.sort();
+    let count = |parts: &HashMap<String, String>| {
+        let mut out: HashMap<String, usize> = HashMap::new();
+        let text = |n: &str| n == "word/document.xml" || n.starts_with("word/header") || n.starts_with("word/footer");
+        for (_, xml) in parts.iter().filter(|(n, _)| text(n)) {
+            let said = words(xml);
+            // What a background says is in its description.
+            let described = xml.split("descr=\"").skip(1).filter_map(|d| d.split('"').next()).collect::<Vec<_>>().join(" ");
+            for w in said.split_whitespace().chain(described.split_whitespace()).filter(|w| w.chars().any(char::is_alphabetic)) {
+                *out.entry(w.to_string()).or_default() += 1;
+            }
+        }
+        out
+    };
+    let mut wrong = Vec::new();
+    for name in names.iter().filter(|n| *n != "09-large") {
+        let (template, rows, dir) = fixture(name);
+        let params =
+            std::fs::read_to_string(dir.join("params.json")).map(|t| serde_json::from_str(&t).unwrap()).unwrap_or(json!({}));
+        let render = |flow: bool| {
+            let mut params: serde_json::Value = params.clone();
+            params["IS_IGNORE_PAGINATION"] = json!(true);
+            Renderer::new().resource_dir(&dir).docx_flow(flow).render_json_as(&template, &rows, &params, Format::Docx)
+        };
+        let (Ok(flow), Ok(paged)) = (render(true), render(false)) else { continue };
+        wrong.extend(validate(&flow).into_iter().map(|e| format!("{name}: {e}")));
+        let flow = parts_of(&flow);
+        // Word prints a header or footer on every page, given once.
+        let repeated: Vec<String> = flow.iter().filter(|(n, _)| **n != "word/document.xml").map(|(_, xml)| words(xml)).collect();
+        let (flow, paged) = (count(&flow), count(&parts_of(&paged)));
+        for (word, n) in paged {
+            let n = if repeated.iter().any(|r| r.split_whitespace().any(|w| w == word)) { 1 } else { n };
+            if flow.get(&word).copied().unwrap_or(0) < n {
+                wrong.push(format!(
+                    "{name}: \"{word}\" {n} times, {} in the flowing document",
+                    flow.get(&word).copied().unwrap_or(0)
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), &wrong[..wrong.len().min(60)]);
 }

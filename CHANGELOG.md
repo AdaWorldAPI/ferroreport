@@ -6,6 +6,24 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- **Word that flows** (`--docx-flow` and its other names) now looks like the report. Only this
+  mode changes: Word documents laid out by pages, the default, are the same.
+  - The page header and page footer are Word's own, repeated on every page, with `PAGE` and
+    `NUMPAGES` fields where the report prints the page number and the total. The first page has its
+    own when the report's is different (a `printWhenExpression` on `$V{PAGE_NUMBER}`, or a title
+    printed above the header). A header or footer whose values change along the report stays in
+    the text, once, as before. The report's `background` goes behind the text of every page (#301).
+  - Links and anchors work: web pages, other files, anchors and pages, on texts and images (#301).
+  - Lines, rectangles and frames are drawn as borders and backgrounds of paragraphs, rows and
+    cells; a frame around several lines is a table of one cell (#301, #307).
+  - Tables keep the report's padding, row heights and empty cells, and only the borders the
+    report has (they had a black grid). Group headings and totals between rows are rows of the
+    same table, crosstab headings span their rows, and elements side by side stay side by side
+    (#307).
+  - `pages` (`render_document`, `renderDocument`, the CLI) is an estimate of Word's pages from the
+    heights of what is written, instead of always 1 (#308).
+  - Numbered lists start from the number the report prints (each started from 1).
+
 ## 1.11.0
 
 Native Office charts (opt-in), alternative text on pictures, and charts that describe

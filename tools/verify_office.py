@@ -27,7 +27,7 @@ def cells(book):
                 yield text.text
 
 
-def check(file, expected, pages):
+def check(file, expected, pages, flowing=False):
     if file.suffix == ".pdf":
         info = subprocess.check_output(["pdfinfo", str(file)], encoding="utf-8", errors="replace")
         count = int(re.search(r"^Pages:\s+(\d+)", info, re.M)[1])
@@ -39,6 +39,9 @@ def check(file, expected, pages):
             actual = list(filter(None, cells(book)))
         else:
             parts = ["word/document.xml"]
+            if flowing:
+                # The page header and footer are Word's own.
+                parts = ["word/header1.xml", *parts, "word/footer1.xml"]
             if file.suffix == ".pptx":
                 parts = [f"ppt/slides/slide{n}.xml" for n in range(1, pages + 1)]
             actual = [t.text for part in parts for t in ET.fromstring(book.read(part)).iterfind(".//{*}t") if t.text]
@@ -63,13 +66,13 @@ def main():
             for fmt in ("docx", "pptx", "pdf", "xlsx"):
                 check(ROOT / f"{case}-{engine}.{fmt}", expected, pages)
             print(f"{case} {engine}: {pages} PDF pages, {len(expected)} text values per Office format")
-        # The flowing Word document (1.10.0) is filled as one page: the title and the column
-        # headings once at the top (Word repeats the heading row), the footer once at the end.
+        # The flowing Word document is filled as one page: the title once, in Word's header
+        # (since 1.12.0), the column headings once (Word repeats the row), the footer once in Word's.
         flowing = [TITLE] + (COLUMNS if case == "report" else [])
         for row in rows:
             flowing.extend([row["code"], row["description"], row["amount"]])
         flowing.append(FOOTER)
-        check(ROOT / f"{case}-rust-flow.docx", flowing, 1)
+        check(ROOT / f"{case}-rust-flow.docx", flowing, 1, flowing=True)
         print(f"{case} rust flow: {len(flowing)} text values in one flowing Word document")
 
 

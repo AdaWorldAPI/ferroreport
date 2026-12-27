@@ -19,7 +19,7 @@ these. The names are constants of `ferroreport::office`.
 
 | Property | On | Format | What it does |
 |---|---|---|---|
-| `ferroreport.export.docx.flow` | report | DOCX | A document that flows as text (also `--docx-flow`, `docxFlow`, `docx_flow`): paragraphs, Word headings, lists, tables |
+| `ferroreport.export.docx.flow` | report | DOCX | A document that flows as text (also `--docx-flow`, `docxFlow`, `docx_flow`): paragraphs, Word headings, lists, tables, links, Word's page header and footer |
 | `ferroreport.export.docx.toc` | report | DOCX (flowing) | A table of contents of headings 1 to 3 at the start, filled in by Word when it opens the file |
 | `ferroreport.export.docx.list` | text | DOCX (flowing) | Each line is a list item: `bullet` or `number` |
 | `net.sf.jasperreports.export.accessibility.tag` | text | DOCX, PPTX | `h1` to `h6`: Word's *Heading 1* to *6* (outline levels in the paged layout); the first `h1` of a slide is its title; `th` marks a table's heading row |
@@ -37,6 +37,32 @@ these. The names are constants of `ferroreport::office`.
 | `net.sf.jasperreports.export.xls.pattern` | text | XLSX | The cell's Excel number format |
 | `net.sf.jasperreports.export.xls.detect.cell.type` | report | XLSX, ODS | Numbers as numbers, with their pattern as a number format (`¤` is the currency of the report's locale: `"RD$"#,##0.00` in `es_DO`) |
 | `isIgnorePagination` (attribute), `IS_IGNORE_PAGINATION` (parameter) | report | all | One page as tall as the content; the parameter wins |
+
+In a flowing Word document (since 1.12.0):
+
+- **Page header and footer** are Word's (`header1.xml`, `footer1.xml`), with `PAGE` and `NUMPAGES`
+  fields where the report prints the page number and the total. ferroreport fills the band with
+  several page numbers to find where they are and whether anything else depends on them. With
+  `<w:titlePg/>`, the first page prints its own: none when a `printWhenExpression` leaves it out,
+  or when a title is printed above the page header, which is then in the text under the title.
+  A band stays in the text, once, when it prints something that is not the same on every page: a
+  page or column variable, `$V{PAGE_NUMBER} + 1`, odd and even pages, or a field or variable whose
+  value is not the same at the start and at the end of the report. So do the bands of report
+  books, and, with `IS_IGNORE_PAGINATION: false`, those that print any field or variable. A
+  document filled first and exported later (`Renderer::fill`, then `export`) has its bands in the text.
+- **`lastPageFooter`** is at the end of the text; Word prints the page footer on that page too.
+- **`background`** is a picture behind the text of every page, in the header, unless it prints
+  fields or variables.
+- **Lines, rectangles and frames** are borders and backgrounds of paragraphs, rows and cells.
+  Ellipses, slanted lines and rounded corners are left out. A frame taller than three quarters
+  of the page is not a cell of its own: its borders go to the rows in it.
+- **Links** lead where the report's do. A link to a page of the report works for the pages it was
+  filled in (the first one, unless the template starts new pages): Word's pages are others.
+- **Pages**: the number returned is an estimate from the row heights, the lines of the texts and the
+  page's size and margins. In LibreOffice 24.2 it was the number of pages printed for 97 of the 98
+  templates compared (every fixture but the 20,000-row one, and the bank statement example); one
+  with frames that LibreOffice does not split took a page more. Word was not
+  available to compare; a font that is not installed changes how texts wrap.
 
 A flowing Word document is filled as one page (as with `isIgnorePagination`) and paginated by
 Word on the report's page size. Pass `IS_IGNORE_PAGINATION: false` to keep the report's pages;

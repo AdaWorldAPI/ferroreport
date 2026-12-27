@@ -176,7 +176,9 @@ pub struct Renderer {
 pub struct Rendered {
     /// The file.
     pub bytes: Vec<u8>,
-    /// Its pages (slides in PowerPoint), as the PDF would have them.
+    /// Its pages (slides in PowerPoint), as the PDF would have them. A Word document that flows
+    /// ([`Renderer::docx_flow`]) is paginated by Word: its pages are an estimate, from the heights
+    /// of its rows and texts.
     pub pages: usize,
     /// The rows read from the report's data source.
     pub rows: usize,
@@ -211,8 +213,9 @@ impl Renderer {
     }
 
     /// Writes Word documents that flow as text: paragraphs, headings with Word's heading
-    /// styles (so a table of contents finds them), lists and tables, instead of a table per
-    /// page laid out like JasperReports' exporter. A template asks for the same with the
+    /// styles (so a table of contents finds them), lists, tables, links and the report's page
+    /// header and footer as Word's, instead of a table per page laid out like JasperReports'
+    /// exporter. A template asks for the same with the
     /// property [`office::DOCX_FLOW`]. Such a document is filled as one page (as with
     /// `isIgnorePagination`) unless the `IS_IGNORE_PAGINATION` parameter says otherwise.
     pub fn docx_flow(mut self, on: bool) -> Renderer {
@@ -250,6 +253,13 @@ impl Renderer {
     ) -> Result<FillStats> {
         let env = self.env(report);
         params.insert(pagination::IGNORE_PAGINATION_PARAMETER.into(), Value::Bool(true));
+        // A flowing Word document takes the report's page header and footer as its own.
+        let flows = self.flows(report, format);
+        let (prepared, plan) = match flows {
+            true => docx_flow::prepare(report, true),
+            false => (std::borrow::Cow::Borrowed(report), Default::default()),
+        };
+        let report = &*prepared;
         let tall = pagination::unpaged(report);
         let mut count = 0;
         let rows = rows.inspect(|_| count += 1);
@@ -258,9 +268,14 @@ impl Renderer {
         pagination::trim(&mut doc, report);
         doc.office = self.office_settings(&doc.office, &params);
         doc.office.paper_height = Some(report.page_height);
-        let bytes = self.export(&doc, format)?;
+        let (bytes, pages) = if flows {
+            let margins = Some((report.margins.top, report.margins.bottom));
+            docx_flow::write_docx(&doc, &self.fonts, docx_flow::Setup { margins, plan, filled: None })?
+        } else {
+            (self.export(&doc, format)?, doc.pages.len())
+        };
         out.write_all(&bytes).and_then(|_| out.flush()).map_err(|e| Error::Io(e.to_string()))?;
-        Ok(FillStats { pages: doc.pages.len(), rows: count })
+        Ok(FillStats { pages, rows: count })
     }
 
     /// Whether `report` is filled as one page, in `format`.
@@ -573,11 +588,15 @@ impl Renderer {
             }
             Format::Docx => {
                 if office.docx_flow {
-                    let mut sink = docx_flow::FlowStream::new(out, &report.name, report.page_width, report.page_height, &office)?;
+                    let (report, plan) = docx_flow::prepare(report, false);
+                    let setup =
+                        docx_flow::Setup { margins: Some((report.margins.top, report.margins.bottom)), plan, filled: None };
+                    let mut sink =
+                        docx_flow::FlowStream::new(out, &report.name, report.page_width, report.page_height, &office, setup)?;
                     let stats =
-                        fill::fill_to(report, rows, params, &mut self.fonts, &mut self.images, &env, self.limits, &mut sink)?;
-                    sink.finish()?;
-                    return Ok(stats);
+                        fill::fill_to(&report, rows, params, &mut self.fonts, &mut self.images, &env, self.limits, &mut sink)?;
+                    let (_, pages) = sink.finish()?;
+                    return Ok(FillStats { pages, ..stats });
                 }
                 let mut sink = docx::DocxStream::new(out, &report.name, report.page_width, report.page_height, report.landscape)?;
                 let stats = fill::fill_to(report, rows, params, &mut self.fonts, &mut self.images, &env, self.limits, &mut sink)?;
@@ -794,7 +813,9 @@ impl Renderer {
             Format::Xlsx => self.to_xlsx(doc, &self.xlsx)?,
             Format::Csv => self.to_csv(doc, &self.csv).into_bytes(),
             Format::Html => html::write_html(doc, &self.fonts, &self.html)?.into_bytes(),
-            Format::Docx if doc.office.docx_flow || self.docx_flow => docx_flow::write_docx(doc, &self.fonts)?,
+            Format::Docx if doc.office.docx_flow || self.docx_flow => {
+                docx_flow::write_docx(doc, &self.fonts, Default::default())?.0
+            }
             Format::Docx => docx::write_docx(doc, &self.fonts)?,
             Format::Ods => self.to_ods(doc, &self.xlsx)?,
             Format::Odt => odt::write_odt(doc, &self.fonts)?,

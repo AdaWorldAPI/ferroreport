@@ -313,17 +313,8 @@ impl<W: std::io::Write> PptxStream<W> {
                 shown.push(t);
             }
         }
-        let tables: Vec<crate::office::TableRun<'_>> = if self.office.pptx_tables {
-            crate::office::blocks(crate::office::lines(shown))
-                .into_iter()
-                .filter_map(|b| match b {
-                    crate::office::Block::Table(t) => Some(t),
-                    crate::office::Block::Line(_) => None,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let tables: Vec<crate::office::TableRun<'_>> =
+            if self.office.pptx_tables { crate::office::tables(crate::office::lines(shown)) } else { Vec::new() };
         for table in &tables {
             for row in &table.rows {
                 self.taken.extend(row.cells.iter().map(|c| *c as *const CellInfo as usize));

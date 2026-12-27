@@ -451,7 +451,7 @@ fn l_tooltip(link: &Option<std::sync::Arc<crate::print::LinkInfo>>) -> Option<&s
 }
 
 /// The field code of a link, as JasperReports' DOCX exporter writes it.
-fn hyperlink_field(target: &crate::print::LinkTarget, tooltip: Option<&str>) -> String {
+pub(crate) fn hyperlink_field(target: &crate::print::LinkTarget, tooltip: Option<&str>) -> String {
     use crate::print::LinkTarget;
     let quote = |s: &str| s.replace('"', "\\\"");
     let mut code = match target {

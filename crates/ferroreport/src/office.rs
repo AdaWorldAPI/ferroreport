@@ -404,13 +404,6 @@ pub(crate) struct TableRun<'a> {
     pub header_rows: usize,
 }
 
-/// A piece of a page in reading order: a line of texts, or lines that make a table.
-#[derive(Debug)]
-pub(crate) enum Block<'a> {
-    Line(TextLine<'a>),
-    Table(TableRun<'a>),
-}
-
 /// How far apart two starts may be and still be the same column (points).
 const COLUMN_TOLERANCE: f32 = 3.0;
 /// The most a gap between two rows of a table may be, in heights of the row above it.
@@ -445,19 +438,15 @@ fn fits(columns: &[(f32, f32)], line: &TextLine<'_>) -> bool {
     line.cells.len() == columns.len() && line.cells.iter().zip(columns).all(|(c, (x, _))| (c.x - x).abs() <= COLUMN_TOLERANCE)
 }
 
-/// The lines of a page as blocks: runs of at least two lines with the same two or more
-/// columns are tables, the other lines stay lines.
-pub(crate) fn blocks<'a>(lines: Vec<TextLine<'a>>) -> Vec<Block<'a>> {
-    let mut out: Vec<Block<'a>> = Vec::new();
+/// The tables among the lines of a page: runs of at least two lines with the same two or more
+/// columns.
+pub(crate) fn tables<'a>(lines: Vec<TextLine<'a>>) -> Vec<TableRun<'a>> {
+    let mut out: Vec<TableRun<'a>> = Vec::new();
     let mut pending: Option<TableRun<'a>> = None;
-    let close = |pending: &mut Option<TableRun<'a>>, out: &mut Vec<Block<'a>>| {
-        if let Some(mut run) = pending.take() {
-            if run.rows.len() >= 2 {
-                run.header_rows = header_rows(&run.rows);
-                out.push(Block::Table(run));
-            } else {
-                out.extend(run.rows.into_iter().map(Block::Line));
-            }
+    let close = |pending: &mut Option<TableRun<'a>>, out: &mut Vec<TableRun<'a>>| {
+        if let Some(mut run) = pending.take().filter(|run| run.rows.len() >= 2) {
+            run.header_rows = header_rows(&run.rows);
+            out.push(run);
         }
     };
     for line in lines {
@@ -473,8 +462,6 @@ pub(crate) fn blocks<'a>(lines: Vec<TextLine<'a>>) -> Vec<Block<'a>> {
         if line.cells.len() >= 2 {
             let columns = line.cells.iter().map(|c| (c.x, c.w)).collect();
             pending = Some(TableRun { columns, rows: vec![line], header_rows: 0 });
-        } else {
-            out.push(Block::Line(line));
         }
     }
     close(&mut pending, &mut out);
