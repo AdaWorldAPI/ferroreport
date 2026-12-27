@@ -389,7 +389,8 @@ pub fn matrix(msg: &str, o: &Options) -> Result<(Vec<Vec<bool>>, usize), String>
     // The columns and rows whose proportions come closest to the wanted ratio.
     let mut best: Option<(usize, usize)> = None;
     let mut ratio = 0.0;
-    for cols in o.min_cols..=o.max_cols {
+    // A symbol has a column at least, whatever `minColumns` says.
+    for cols in o.min_cols.max(1)..=o.max_cols {
         let rows = rows_for(m, k, cols);
         if rows < o.min_rows {
             break;
@@ -509,6 +510,23 @@ pub fn barbecue_matrix(msg: &str) -> Result<Vec<Vec<bool>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_columns_asked_is_one_column() {
+        let o = |min_cols| Options {
+            min_cols,
+            max_cols: 30,
+            min_rows: 3,
+            max_rows: 90,
+            ratio: 3.0,
+            level: 0,
+            module_width: 1.0,
+            row_height: 3.0,
+        };
+        assert_eq!(matrix("12345", &o(0)), matrix("12345", &o(1)));
+        assert!(matrix("12345", &o(0)).is_ok());
+        assert!(matrix("12345", &Options { max_cols: 0, ..o(0) }).is_err());
+    }
 
     #[test]
     fn text_and_numbers_compact_as_barcode4j() {

@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- A PDF417 barcode with `minColumns="0"` no longer ends in an internal error: it has one column at
+  least.
+
 ## 1.11.0
 
 Native Office charts (opt-in), alternative text on pictures, and charts that describe
