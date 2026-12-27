@@ -53,20 +53,69 @@ pub fn page_csv(items: &[PrintItem], page_width: f32, page_height: f32, options:
             if !xcuts.used[ci] {
                 continue;
             }
-            let text = match cell {
-                Cell::Element { node, .. } => match &node.what {
-                    What::Text(t) if options.guard_formulas && is_formula(&t.text) => {
-                        quote(&format!("'{}", t.text), &options.delimiter)
-                    }
-                    What::Text(t) => quote(&t.text, &options.delimiter),
-                    What::Shape(..) => String::new(),
-                },
-                _ => String::new(),
-            };
-            fields.push(text);
+            fields.push(field(cell, options));
         }
         out.push_str(&fields.join(&options.delimiter));
         out.push_str(&options.record_delimiter);
+    }
+}
+
+/// The field a cell becomes.
+fn field(cell: &Cell<'_>, options: &CsvOptions) -> String {
+    let Cell::Element { node, .. } = cell else { return String::new() };
+    match &node.what {
+        What::Text(t) if options.guard_formulas && is_formula(&t.text) => quote(&format!("'{}", t.text), &options.delimiter),
+        What::Text(t) => quote(&t.text, &options.delimiter),
+        What::Shape(..) => String::new(),
+    }
+}
+
+/// The columns of the one page of a report without pagination, given in strips (see
+/// [`crate::pagination`]): where one of its texts starts, in any strip. They are only all known
+/// at its end.
+#[derive(Debug, Default)]
+pub(crate) struct CsvColumns(std::collections::BTreeSet<i32>);
+
+impl CsvColumns {
+    fn add(&mut self, items: &[PrintItem], page_width: f32, height: f32) {
+        strip_grid(items, page_width, height, |xcuts, _| {
+            self.0.extend(xcuts.offsets.iter().zip(&xcuts.used).filter(|(_, used)| **used).map(|(x, _)| *x));
+        });
+    }
+}
+
+/// Lays a strip of a page out as [`page_csv`] does, for `f`.
+fn strip_grid(items: &[PrintItem], page_width: f32, height: f32, f: impl FnOnce(&grid::Cuts, &grid::PageGrid<'_>)) {
+    let mut nodes = grid::nodes(items);
+    nodes.retain(|n| !matches!(&n.what, What::Text(t) if t.text.is_empty()));
+    let mut xcuts = grid::x_cuts(std::slice::from_ref(&nodes), page_width.round() as i32, NATURE);
+    let g = grid::layout(&nodes, &mut xcuts, height.round() as i32, NATURE);
+    f(&xcuts, &g);
+}
+
+/// The first pass over a report without pagination: its columns, and its strips while they are
+/// few enough to be written from them.
+pub(crate) struct FirstPass {
+    page_width: f32,
+    pub columns: CsvColumns,
+    pub kept: crate::pagination::Keep,
+}
+
+impl FirstPass {
+    pub fn new(page_width: f32, kept: crate::pagination::Keep) -> FirstPass {
+        FirstPass { page_width, columns: CsvColumns::default(), kept }
+    }
+}
+
+impl crate::fill::PageSink for FirstPass {
+    fn page(&mut self, page: crate::print::PrintPage, fonts: &crate::fonts::FontSet) -> crate::Result<()> {
+        self.strip(page, 0.0, fonts)
+    }
+
+    fn strip(&mut self, page: crate::print::PrintPage, height: f32, _fonts: &crate::fonts::FontSet) -> crate::Result<()> {
+        self.columns.add(&page.items, self.page_width, height);
+        self.kept.push(page, Some(height));
+        Ok(())
     }
 }
 
@@ -89,11 +138,19 @@ pub struct CsvStream<W: std::io::Write> {
     page_width: f32,
     page_height: f32,
     buf: String,
+    /// The columns of a report without pagination.
+    columns: Vec<i32>,
 }
 
 impl<W: std::io::Write> CsvStream<W> {
     pub fn new(out: W, page_width: f32, page_height: f32, options: CsvOptions) -> CsvStream<W> {
-        CsvStream { out, options, page_width, page_height, buf: String::new() }
+        CsvStream { out, options, page_width, page_height, buf: String::new(), columns: Vec::new() }
+    }
+
+    /// The columns of the page whose strips are written.
+    pub(crate) fn columns(mut self, columns: CsvColumns) -> CsvStream<W> {
+        self.columns = columns.0.into_iter().collect();
+        self
     }
 
     pub fn finish(mut self) -> crate::Result<W> {
@@ -106,6 +163,24 @@ impl<W: std::io::Write> crate::fill::PageSink for CsvStream<W> {
     fn page(&mut self, page: crate::print::PrintPage, _fonts: &crate::fonts::FontSet) -> crate::Result<()> {
         self.buf.clear();
         page_csv(&page.items, self.page_width, self.page_height, &self.options, &mut self.buf);
+        self.out.write_all(self.buf.as_bytes()).map_err(|e| crate::Error::Io(e.to_string()))
+    }
+
+    fn strip(&mut self, page: crate::print::PrintPage, height: f32, _fonts: &crate::fonts::FontSet) -> crate::Result<()> {
+        let (buf, columns, options) = (&mut self.buf, &self.columns, &self.options);
+        buf.clear();
+        strip_grid(&page.items, self.page_width, height, |xcuts, g| {
+            for (cells, _) in g.cells.iter().zip(&g.rows.used).filter(|(_, used)| **used) {
+                let mut fields = vec![String::new(); columns.len()];
+                for ((cell, x), _) in cells.iter().zip(&xcuts.offsets).zip(&xcuts.used).filter(|(_, used)| **used) {
+                    if let Ok(i) = columns.binary_search(x) {
+                        fields[i] = field(cell, options);
+                    }
+                }
+                buf.push_str(&fields.join(&options.delimiter));
+                buf.push_str(&options.record_delimiter);
+            }
+        });
         self.out.write_all(self.buf.as_bytes()).map_err(|e| crate::Error::Io(e.to_string()))
     }
 }

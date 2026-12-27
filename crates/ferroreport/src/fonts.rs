@@ -681,6 +681,11 @@ impl FontSet {
         text.chars().all(|c| c.is_control() || crate::standard::encode(c).is_some()).then_some(font)
     }
 
+    /// The face used for `spec`, once a text was laid out in it.
+    pub(crate) fn resolved(&self, spec: &FontSpec) -> Option<FaceId> {
+        self.resolved.get(&(spec.name.to_ascii_lowercase(), spec.bold, spec.italic)).copied()
+    }
+
     /// Picks the face used for `spec`, substituting a bundled family when needed.
     pub fn resolve(&mut self, spec: &FontSpec) -> FaceId {
         let key = (spec.name.to_ascii_lowercase(), spec.bold, spec.italic);

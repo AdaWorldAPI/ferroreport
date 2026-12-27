@@ -162,6 +162,15 @@ fn anchor_id(name: &str) -> String {
 
 impl Pages {
     fn page(&mut self, items: &[PrintItem], fonts: &FontSet, out: &mut String) -> Result<()> {
+        self.start(out);
+        self.items(items, fonts, out)?;
+        out.push_str(&std::mem::take(&mut self.links));
+        out.push_str("</svg>\n");
+        Ok(())
+    }
+
+    /// The start of the next page.
+    fn start(&mut self, out: &mut String) {
         self.count += 1;
         let _ = writeln!(
             out,
@@ -170,10 +179,6 @@ impl Pages {
             w = n(self.width),
             h = n(self.height)
         );
-        self.items(items, fonts, out)?;
-        out.push_str(&std::mem::take(&mut self.links));
-        out.push_str("</svg>\n");
-        Ok(())
     }
 
     /// An anchor where the element is, and a link over it.
@@ -480,6 +485,9 @@ pub struct HtmlStream<W: std::io::Write> {
     pages: Pages,
     fragment: bool,
     buf: String,
+    /// A report without pagination: what its strips so far draw, and their height (see
+    /// [`crate::pagination`]). Its page starts with its height, known at the end.
+    strips: Option<(String, f64)>,
 }
 
 fn io(e: std::io::Error) -> Error {
@@ -494,10 +502,18 @@ impl<W: std::io::Write> HtmlStream<W> {
             out.write_all(text.as_bytes()).map_err(io)?;
         }
         let pages = Pages { width: page_width, height: page_height, images: HashSet::new(), count: 0, links: String::new() };
-        Ok(HtmlStream { out, pages, fragment: options.fragment, buf: String::new() })
+        Ok(HtmlStream { out, pages, fragment: options.fragment, buf: String::new(), strips: None })
     }
 
     pub fn finish(mut self) -> Result<W> {
+        if let Some((drawn, height)) = self.strips.take() {
+            self.pages.height = height as f32;
+            self.buf.clear();
+            self.pages.start(&mut self.buf);
+            for text in [self.buf.as_str(), &drawn, "</svg>\n"] {
+                self.out.write_all(text.as_bytes()).map_err(io)?;
+            }
+        }
         if !self.fragment {
             self.out.write_all(b"</body>\n</html>\n").map_err(io)?;
         }
@@ -515,6 +531,20 @@ impl<W: std::io::Write> crate::fill::PageSink for HtmlStream<W> {
         self.buf.clear();
         self.pages.page(&page.items, fonts, &mut self.buf)?;
         self.out.write_all(self.buf.as_bytes()).map_err(io)
+    }
+
+    fn strip(&mut self, page: PrintPage, height: f32, fonts: &FontSet) -> Result<()> {
+        let (mut out, top) = self.strips.take().unwrap_or_default();
+        if top > 0.0 {
+            let _ = writeln!(out, "<g transform=\"translate(0 {})\">", nd(top));
+        }
+        self.pages.items(&page.items, fonts, &mut out)?;
+        out.push_str(&std::mem::take(&mut self.pages.links));
+        if top > 0.0 {
+            out.push_str("</g>\n");
+        }
+        self.strips = Some((out, top + height as f64));
+        Ok(())
     }
 }
 
