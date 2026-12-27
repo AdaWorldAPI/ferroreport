@@ -337,15 +337,30 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
           (font, size, bold, italic, underline, colors), Alignment, Border, and, folded, Position and size and Advanced (grow to
           fit, blank when there is no value, show only when, the formula). Number formats are chosen by an example (1,234.56,
           $1,234.56, 12%, 2026-11-24). <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes; the arrow keys move.</li>
+        <li>Select several parts of an area to move, copy, duplicate, delete or line them up together: <kbd>Shift</kbd> or
+          <kbd>Ctrl</kbd> + click, a rectangle drawn on empty paper, <kbd>Ctrl</kbd>+<kbd>A</kbd>, or from the keyboard alone
+          <kbd>Space</kbd> on a part, then <kbd>Tab</kbd> to another and <kbd>Space</kbd> again. The panel aligns them (left,
+          center, right, top, middle, bottom), leaves the same space between them, and makes them as wide or as tall as the first one
+          selected. On a touch screen, press Select several and tap them.</li>
+        <li>Group the rows: with nothing selected, or with Each row of your data selected, choose under Groups what to group by (a
+          field, or the month or year of a date). Two areas appear, before and after each group, and the group's settings are in the
+          panel of either: what it groups by, its name, start each one on a new page, print its start again on every page, the room it
+          needs to start, its order among the other groups (each goes inside the one above it) and Remove this group, which also takes
+          out the totals that only the group shows and leaves the other ones adding up over the whole report. The rows must come sorted by
+          what they are grouped by: a new group starts every time the value changes.</li>
+        <li>Add a barcode or a QR code from Add to the page, and say what it holds as in a Text box, words and fields. Its type can be
+          QR code, Data Matrix, PDF417, Code 128, Code 39, GS1-128, Interleaved 2 of 5, Codabar, EAN-13, EAN-8, UPC-A, UPC-E, POSTNET,
+          Royal Mail or USPS Intelligent Mail; the page draws it with the first row of your data.</li>
         <li>Download PDF (the main button), or Excel, Word or PowerPoint from its menu; the Preview tab shows the PDF, made again a moment
           after every change. File saves the template as <code>.ferro</code> or <code>.jrxml</code> (JasperReports 7). When the report
           cannot be made, a message over the page says why in plain words and what to do, with the engine's own message under
           Technical details.</li>
       </ol>
-      <p>Parts it cannot edit yet (charts, tables, crosstabs, subreports, barcodes) are shown as boxes and saved as they were.
+      <p>Parts it cannot edit yet (charts, tables, crosstabs, subreports) are shown as boxes and saved as they were.
         Images are kept inside the template as <code>data:</code> URIs, which ferroreport reads and JasperReports does not: give
         JasperReports the image as a file instead. A <code>.ferro</code> it saves has every position written out, as
-        <code>convert</code> writes it, and <code>import</code>s and <code>def</code>s are expanded.</p>
+        <code>convert</code> writes it, and <code>import</code>s and <code>def</code>s are expanded. A group's <i>Keep each one on
+        one page</i> (<code>keepTogether</code>) is saved for JasperReports; ferroreport does not apply it yet.</p>
       <p>Editors can do the same from JavaScript: <code>toTree(template)</code> gives any template as a tree of its JRXML 7 form,
         and <code>fromTree(tree, "ferro" | "jrxml")</code> writes it back (see <a href="#js">JavaScript</a>).</p>
 

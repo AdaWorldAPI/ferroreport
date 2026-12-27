@@ -9,7 +9,7 @@
 <link rel="preload" href="../fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="designer.css">
 </head>
-<body>
+<body data-side="add">
 <a class="skip" href="#canvas-stage" data-i18n="skip">Skip to the page</a>
 <header class="bar">
   <div class="bar-start">
@@ -90,6 +90,10 @@
 </header>
 
 <main class="work" id="work">
+  <div class="sides" role="group" data-i18n-aria="sides" aria-label="Under the page">
+    <button type="button" data-side="add" aria-pressed="true" data-i18n="side.add">Add</button>
+    <button type="button" data-side="props" aria-pressed="false" data-i18n="side.props">Change</button>
+  </div>
   <aside class="side left" data-i18n-aria="data.title" aria-label="Your data">
     <section class="panel data-panel" aria-labelledby="data-h">
       <h2 id="data-h" data-i18n="data.title">Your data</h2>
@@ -132,6 +136,8 @@
         <button type="button" draggable="true" data-part="rectangle"><i class="ico ico-rect" aria-hidden="true"></i><span data-i18n="part.rectangle">Box</span></button>
         <button type="button" draggable="true" data-part="ellipse"><i class="ico ico-ellipse" aria-hidden="true"></i><span data-i18n="part.ellipse">Circle</span></button>
         <button type="button" draggable="true" data-part="image"><i class="ico ico-image" aria-hidden="true"></i><span data-i18n="part.image">Image</span></button>
+        <button type="button" draggable="true" data-part="qr" data-i18n-title="kind.qr"><i class="ico ico-qr" aria-hidden="true"></i><span data-i18n="part.qr">QR code</span></button>
+        <button type="button" draggable="true" data-part="barcode" data-i18n-title="kind.barcode"><i class="ico ico-bars" aria-hidden="true"></i><span data-i18n="part.barcode">Barcode</span></button>
         <button type="button" draggable="true" data-part="pageNumber" data-i18n-title="part.pageNumberFull"><i class="ico ico-num" aria-hidden="true"></i><span data-i18n="part.pageNumber">Page number</span></button>
         <button type="button" draggable="true" data-part="today"><i class="ico ico-date" aria-hidden="true"></i><span data-i18n="part.today">Date</span></button>
       </div>
@@ -189,6 +195,12 @@
     <tr><th data-i18n="keys.arrows"></th><td data-i18n="keys.arrowsDo"></td></tr>
     <tr><th data-i18n="keys.shift"></th><td data-i18n="keys.shiftDo"></td></tr>
     <tr><th data-i18n="keys.alt"></th><td data-i18n="keys.altDo"></td></tr>
+    <tr><th data-i18n="keys.more"></th><td data-i18n="keys.moreDo"></td></tr>
+    <tr><th data-i18n="keys.rubber"></th><td data-i18n="keys.rubberDo"></td></tr>
+    <tr><th data-i18n="keys.space"></th><td data-i18n="keys.spaceDo"></td></tr>
+    <tr><th data-i18n="keys.all"></th><td data-i18n="keys.allDo"></td></tr>
+    <tr><th data-i18n="keys.align"></th><td data-i18n="keys.alignDo"></td></tr>
+    <tr><th data-i18n="keys.copy"></th><td data-i18n="keys.copyDo"></td></tr>
     <tr><th data-i18n="keys.del"></th><td data-i18n="keys.delDo"></td></tr>
     <tr><th data-i18n="keys.dup"></th><td data-i18n="keys.dupDo"></td></tr>
     <tr><th data-i18n="keys.undo"></th><td data-i18n="keys.undoDo"></td></tr>
@@ -196,6 +208,15 @@
   </table>
   <p data-i18n="keys.note"></p>
   <form method="dialog"><button class="primary" data-i18n="guide.close">Close</button></form>
+</dialog>
+
+<dialog id="ask" aria-labelledby="ask-h" aria-describedby="ask-text">
+  <h2 id="ask-h"></h2>
+  <p id="ask-text"></p>
+  <form method="dialog" class="ask-buttons">
+    <button class="btn" value="" data-i18n="ask.cancel" autofocus>Cancel</button>
+    <button class="btn danger" id="ask-yes" value="yes"></button>
+  </form>
 </dialog>
 
 <script type="module" src="app.js"></script>
