@@ -8,8 +8,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 - **JasperReports in CI**: a workflow renders every fixture with JasperReports 6.20.6 and with
   ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
-  byte). `tools/oracle/pom.xml` lists the jars, and `tools/compare.py --explain` names the words
-  that moved.
+  byte). `tools/oracle/pom.xml` lists the jars, `tools/compare.py --explain` names the words that
+  moved, and `tools/compare_sheets.py` says which rows and cells differ. The one fixture with a
+  known difference (hyphenation, which JasperReports does not do) is listed in it with the reason.
 - **Designer: groups** (#102). Group the rows by a field, or by the month or year of a date: the
   group gets an area before and after its rows, a name, and settings (start on a new page, print
   its start again on every page, room to start, keep on one page for JasperReports). Groups can be
@@ -106,7 +107,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   with JasperReports.
 - `new JREmptyDataSource(n)` with more than a million rows is an error: a count of billions took
   all the memory and ended the process, the HTTP server's included.
-- A PDF417 barcode with `minColumns="0"` no longer stops the render with a panic.
+- A PDF417 barcode with `minColumns="0"` has one column, instead of ending in an internal error.
 - Rust: `XlsxColumns::for_pages(height)` finds frozen panes on every page for code that makes the two
   passes itself; `pagination::UNPAGED_HEIGHT` is no longer a limit, nor used.
 - **Page and column breaks** (`<break>`) end the page or column where they are, as in
@@ -128,8 +129,6 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - When a title leaves no room for the page or column header, they start on the next page.
 - An element that stretches with its band ends, where the page cuts the band, as far above the cut
   as it was designed above the band's bottom.
-  that moved. `tools/compare_sheets.py` says which rows and cells differ and shows the lines around
-  each difference; the three fixtures with a known difference are listed in it with the reason.
 - **CSV**: an empty text has its row and its column, as in JasperReports. Before, a line with only
   empty texts was missing. A row with nothing at all in it is still not written.
 - **XLSX**: a line inside a colored frame has a white cell unless its element is
@@ -155,8 +154,6 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   error (#97).
 - `tools/soak.py` keeps the server busy for minutes with every fixture, format and way to ask, and
   fails when memory, open files, threads or disk grow; it runs once a week in CI (#97).
-- A PDF417 barcode with `minColumns="0"` no longer ends in an internal error: it has one column at
-  least.
 
 ## 1.11.0
 
