@@ -26,6 +26,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   below about 800 pixels).
 - Converting a template to `.ferro` no longer writes the line breaks inside an empty band
   as a text (`groupFooter 0 := "\n\t"`).
+- **PowerPoint: native tables with merged cells** (#302). With `ferroreport.export.pptx.tables`,
+  table components, crosstabs, headings of two levels and totals that take several columns are
+  one table, with `gridSpan` and `rowSpan`. Texts keep the place they have in the PDF,
+  turned texts stay turned, and links in a table are kept.
+- **PowerPoint: say what is a table** (#310). The new property `ferroreport.export.pptx.table`
+  (`true` or `false`) on a band, frame, table, list, crosstab or text decides it, whatever is
+  detected. With `ferroreport.export.pptx.tables`, texts that are only aligned (a form's labels
+  and values, bullets and their texts, addresses side by side) are not taken for a table any more.
+- **PowerPoint:** a report that ignores pagination gets the native tables and the theme its
+  template asks for; they were left out.
 
 ## 1.11.0
 

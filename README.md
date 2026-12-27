@@ -383,9 +383,17 @@ text boxes and shapes, unless the template asks for native tables (below).
   stacked area and pie charts as native Office charts in Word, PowerPoint and Excel (editable,
   with their data) instead of pictures; other charts stay pictures. In a `.ferro` template:
   `property ferroreport.export.charts.native true` under `report`.
-- `ferroreport.export.pptx.tables="true"` on the report writes runs of two or more rows of
-  texts with the same columns (a table, a crosstab, a column header over its detail rows) as a
-  native PowerPoint table, with each cell's fonts, colors, padding, borders and background.
+- `ferroreport.export.pptx.tables="true"` on the report writes table components, crosstabs and
+  rows of texts laid out as a table (a column header over its detail rows, its totals) as native
+  PowerPoint tables, with each cell's fonts, colors, padding, borders, background and link, and
+  merged cells where a heading or a total takes several columns or rows. Rows of texts are found
+  by where they are and what they look like, so a form's labels and values, or bullets and their
+  texts, stay text boxes.
+- `ferroreport.export.pptx.table` says it instead, with or without the property above: `"true"` on a
+  frame, table, list or crosstab makes it one native table; on a band or a text, a row (or a
+  part of one) of a table with the marked ones next to it; `"false"` on any of them keeps its
+  texts out of tables. In a `.ferro` template, `property ferroreport.export.pptx.table true` under
+  the band or the element.
 - `ferroreport.export.pptx.theme.*` on the report sets the theme of the slide master: the
   colors `dk1`, `lt1`, `dk2`, `lt2`, `accent1` to `accent6`, `hlink` and `folHlink`
   (`#RRGGBB`), `font.major` (titles) and `font.minor` (body text), `name` and `background`.

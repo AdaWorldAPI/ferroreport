@@ -2323,6 +2323,8 @@ impl Parser {
     }
 
     fn band(&mut self, b: &Node) -> Result<Band> {
+        let mut elements = self.elements(b)?;
+        self.mark_table(b, &mut elements);
         Ok(Band {
             height: b.attr("height").map(|h| parse_f32(h, "band height")).transpose()?.unwrap_or(0.0),
             split_type: match b.attr("splitType") {
@@ -2331,8 +2333,25 @@ impl Parser {
                 _ => SplitType::Stretch,
             },
             print_when: self.child_expr(b, &["printWhenExpression"])?,
-            elements: self.elements(b)?,
+            elements,
         })
+    }
+
+    /// Gives what a band says of PowerPoint tables ([`PPTX_TABLE`](crate::office::PPTX_TABLE))
+    /// to its elements that do not say it themselves.
+    fn mark_table(&mut self, band: &Node, elements: &mut [Element]) {
+        use crate::office::{TableMark, PPTX_TABLE};
+        for p in band.children_named("property").filter(|p| p.attr("name") == Some(PPTX_TABLE)) {
+            let value = p.attr("value").unwrap_or(&p.text);
+            let Some(mark) = TableMark::parse(value, false) else {
+                self.warn(format!("property {PPTX_TABLE}=\"{value}\" is left out: ferroreport cannot read its value"));
+                continue;
+            };
+            for el in elements.iter_mut().filter(|el| el.hints.as_ref().is_none_or(|h| h.table_mark().is_none())) {
+                let hints = el.hints.get_or_insert_with(Default::default);
+                std::sync::Arc::make_mut(hints).set_table_mark(mark);
+            }
+        }
     }
 
     /// The parameters (JRXML 6: `<subreportParameter name><subreportParameterExpression>`;
@@ -3094,7 +3113,7 @@ impl Parser {
             print_when_group_changes: re.attr("printWhenGroupChanges").map(str::to_string),
             conditional,
             link: self.hyperlink(n)?,
-            hints: self.element_hints(re),
+            hints: self.element_hints(re, kind),
             kind: parts.kind,
         })
     }
@@ -3138,14 +3157,22 @@ impl Parser {
 
     /// What an element asks of the Office exports (see [`crate::office`]): its fixed properties
     /// and the expression of a formula. Values that cannot be read are reported and left out.
-    fn element_hints(&mut self, re: &Node) -> Option<std::sync::Arc<crate::office::ElementHints>> {
-        use crate::office::{ElementHints, ELEMENT_PROPERTIES, XLS_FORMULA};
+    fn element_hints(&mut self, re: &Node, kind: &str) -> Option<std::sync::Arc<crate::office::ElementHints>> {
+        use crate::office::{ElementHints, TableMark, ELEMENT_PROPERTIES, PPTX_TABLE, XLS_FORMULA};
         let mut hints = ElementHints::default();
         let mut any = false;
+        let mut table = None;
         for p in re.children_named("property") {
             let Some(name) = p.attr("name").filter(|n| ELEMENT_PROPERTIES.contains(n)) else { continue };
             let value = p.attr("value").map(str::to_string).unwrap_or_else(|| p.text.clone());
-            if hints.fixed.set(name, &value) {
+            if name == PPTX_TABLE && kind == "subreport" {
+                self.warn(format!("property {name} is left out of a subreport: the bands of its own report take it"));
+                continue;
+            }
+            if name == PPTX_TABLE {
+                table = TableMark::parse(&value, !matches!(kind, "staticText" | "textField"));
+            }
+            if hints.fixed.set(name, &value) || (name == PPTX_TABLE && table.is_some()) {
                 any = true;
             } else {
                 self.warn(format!("property {name}=\"{value}\" is left out: ferroreport cannot read its value"));
@@ -3167,6 +3194,9 @@ impl Parser {
                 Ok(None) => {}
                 Err(e) => self.warn(format!("property expression `{name}` is left out: {e}")),
             }
+        }
+        if let Some(mark) = table {
+            hints.set_table_mark(mark);
         }
         any.then(|| std::sync::Arc::new(hints))
     }
