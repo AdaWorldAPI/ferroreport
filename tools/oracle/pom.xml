@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The JasperReports jars tools/compare.py needs (JASPER_LIB), with everything the fixtures use
+     (barcodes, SVG, chart themes, Groovy, font extensions):
+
+       mvn -B -q -f tools/oracle/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/jars
+
+     Nothing here is built or shipped. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>ferroreport.tools</groupId>
+  <artifactId>oracle</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <properties>
+    <jasperreports.version>6.20.6</jasperreports.version>
+    <batik.version>1.17</batik.version>
+  </properties>
+  <repositories>
+    <!-- JasperReports' own build of OpenPDF. -->
+    <repository>
+      <id>jaspersoft-third-party</id>
+      <url>https://jaspersoft.jfrog.io/jaspersoft/third-party-ce-artifacts/</url>
+    </repository>
+  </repositories>
+  <dependencies>
+    <dependency><groupId>net.sf.jasperreports</groupId><artifactId>jasperreports</artifactId><version>${jasperreports.version}</version></dependency>
+    <dependency><groupId>net.sf.jasperreports</groupId><artifactId>jasperreports-fonts</artifactId><version>${jasperreports.version}</version></dependency>
+    <dependency><groupId>net.sf.jasperreports</groupId><artifactId>jasperreports-functions</artifactId><version>${jasperreports.version}</version></dependency>
+    <dependency><groupId>net.sf.jasperreports</groupId><artifactId>jasperreports-chart-themes</artifactId><version>${jasperreports.version}</version></dependency>
+    <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy</artifactId><version>4.0.8</version></dependency>
+    <dependency><groupId>net.sf.barcode4j</groupId><artifactId>barcode4j</artifactId><version>2.1</version></dependency>
+    <dependency><groupId>net.sourceforge.barbecue</groupId><artifactId>barbecue</artifactId><version>1.5-beta1</version></dependency>
+    <dependency><groupId>com.google.zxing</groupId><artifactId>core</artifactId><version>3.4.0</version></dependency>
+    <dependency><groupId>org.apache.xmlgraphics</groupId><artifactId>batik-bridge</artifactId><version>${batik.version}</version></dependency>
+    <dependency><groupId>org.apache.xmlgraphics</groupId><artifactId>batik-svggen</artifactId><version>${batik.version}</version></dependency>
+    <dependency><groupId>com.ibm.icu</groupId><artifactId>icu4j</artifactId><version>70.1</version></dependency>
+    <dependency><groupId>org.apache.poi</groupId><artifactId>poi-ooxml</artifactId><version>5.2.2</version></dependency>
+    <!-- The chart themes extension is loaded through Spring beans. -->
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-beans</artifactId><version>5.3.27</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-core</artifactId><version>5.3.27</version></dependency>
+    <dependency><groupId>jaxen</groupId><artifactId>jaxen</artifactId><version>1.2.0</version></dependency>
+  </dependencies>
+</project>
