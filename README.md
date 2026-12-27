@@ -21,12 +21,12 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport) ·
 [Leer en español](README.es.md)
 
-> Status: **stable since 1.0; the latest release is 1.11.0** ([what each release brought](CHANGELOG.md)).
-> All 92 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
+> Status: **stable since 1.0; the latest release is 1.12.0** ([what each release brought](CHANGELOG.md)).
+> All 109 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
-> the same). Of the 98 both engines can export, 95 give the same Excel and CSV files and three differ
-> in [known places](#how-output-is-verified), all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
+> the same). Of the 117 both engines can export, 116 give the same Excel and CSV files (the other one
+> [hyphenates](#how-output-is-verified)), they pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
 > (signed) PDF/A-2b checks, and JasperReports' own samples are checked against 6.20.6 and
 > 7.1.1. `ferroreport doctor` tells you whether everything in your template is supported; what
 > is not yet is listed under [compatibility](#compatibility). From 1.0 on, versions follow
@@ -675,16 +675,9 @@ barcodes of every type as Barbecue draws them for JasperReports).
 XLSX and CSV, and the worksheet XML, the styles XML and the CSV text must be byte for byte the
 same (once the alpha of colors and the order of font properties, which do not show, are put in one
 form), and every picture anchored to the same cells. The workflow runs it on every pull request
-too. Of the 98 fixtures it can compare (48-sql needs a JDBC driver for the reference), 95 are the
-same, and three are but for a known difference, which the tool names and leaves out of the
-comparison:
-
-- 57-hyphenation: JasperReports does not hyphenate, so it is compared with hyphenation off.
-- 63-paragraphs: JasperReports writes an empty line before a text that starts with an HTML list,
-  which its PDF does not have and its row has no room for. ferroreport does not write it.
-- 96-html-empty-paragraphs: the same empty line, and the text of lists with line breaks or empty
-  items in them, or with an empty paragraph after them, still differs (#276). The texts without a
-  list, the sizes and the styles are the same.
+too. Of the 117 fixtures it can compare (48-sql needs a JDBC driver for the reference), 116 are the
+same. The other one, 57-hyphenation, is compared with hyphenation off, because JasperReports does
+not hyphenate.
 
 Jasper's output for six
 of them is kept in `fixtures/*/jasper-xlsx/`, so `cargo test` checks them without Java.
@@ -692,7 +685,7 @@ of them is kept in `fixtures/*/jasper-xlsx/`, so `cargo test` checks them withou
 `tools/pdfua.sh` renders every fixture as a tagged PDF and checks it against PDF/UA-1 with
 veraPDF, the validator the PDF Association maintains, and `tools/pdfa.sh` renders them again as
 PDF/A-2a, as PDF/A-3b with a file attached and as signed PDF/A-2b and checks those; they run on
-every push, and all 51 pass all four. The signatures are verified with poppler's `pdfsig` and
+every push, and all pass all four. The signatures are verified with poppler's `pdfsig` and
 with pyHanko. Encrypted PDFs are checked by opening them with qpdf and pikepdf: every
 fixture decrypts to the same pages and text as without encryption.
 Word documents follow JasperReports' DOCX exporter; every fixture's `.docx` opens in LibreOffice

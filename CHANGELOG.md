@@ -4,7 +4,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.12.0
+
+The largest release so far. Pages break, groups stay together, rows sort and HTML lists read as in
+JasperReports, which now renders every test template next to ferroreport on each pull request.
+Word documents that flow have real headers, links and tables; PowerPoint gets native tables with
+merged cells; Excel and reports without pages have no length limit. The designer adds groups,
+several parts at once and barcodes, and numbers keep every digit. No public Rust type or
+signature changes, but some output does: where ferroreport did not do what JasperReports does
+(breaks, groups, subreports near the bottom of a page, `<sortField>` and `<filterExpression>`,
+which were ignored), reports that use it come out different from 1.11.0.
 
 - **JasperReports in CI**: a workflow renders every fixture with JasperReports 6.20.6 and with
   ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
