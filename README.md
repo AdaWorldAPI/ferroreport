@@ -22,11 +22,11 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Leer en español](README.es.md)
 
 > Status: **stable since 1.0; the latest release is 1.11.0** ([what each release brought](CHANGELOG.md)).
-> All 48 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
+> All 92 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
-> the same). All 49 that can be exported by both engines
-> give the same Excel and CSV files, all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
+> the same). Of the 98 both engines can export, 95 give the same Excel and CSV files and three differ
+> in [known places](#how-output-is-verified), all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
 > (signed) PDF/A-2b checks, and JasperReports' own samples are checked against 6.20.6 and
 > 7.1.1. `ferroreport doctor` tells you whether everything in your template is supported; what
 > is not yet is listed under [compatibility](#compatibility). From 1.0 on, versions follow
@@ -374,7 +374,8 @@ spreadsheet made from a template looks the way it did with Jasper:
 - Styles are valid SpreadsheetML (colors with their alpha, font properties in the schema's
   order), which the Open XML SDK's validator accepts (#298).
 - CSV has one row for every line where a text starts, and one field for every column where a
-  text starts on that page.
+  text starts on that page. An empty text counts too; a row that would be left without anything,
+  not even a comma, is not written.
 
 ### PowerPoint (PPTX)
 
@@ -672,9 +673,20 @@ barcodes of every type as Barbecue draws them for JasperReports).
 
 `tools/compare_sheets.py` does the same for spreadsheets: both engines export every fixture to
 XLSX and CSV, and the worksheet XML, the styles XML and the CSV text must be byte for byte the
-same, and every picture anchored to the same cells. All 54 fixtures it can compare pass (48-sql
-needs a JDBC driver for the reference; 57-hyphenation differs by design, its row heights following
-the hyphenated lines). Jasper's output for six
+same (once the alpha of colors and the order of font properties, which do not show, are put in one
+form), and every picture anchored to the same cells. The workflow runs it on every pull request
+too. Of the 98 fixtures it can compare (48-sql needs a JDBC driver for the reference), 95 are the
+same, and three are but for a known difference, which the tool names and leaves out of the
+comparison:
+
+- 57-hyphenation: JasperReports does not hyphenate, so it is compared with hyphenation off.
+- 63-paragraphs: JasperReports writes an empty line before a text that starts with an HTML list,
+  which its PDF does not have and its row has no room for. ferroreport does not write it.
+- 96-html-empty-paragraphs: the same empty line, and the text of lists with line breaks or empty
+  items in them, or with an empty paragraph after them, still differs (#276). The texts without a
+  list, the sizes and the styles are the same.
+
+Jasper's output for six
 of them is kept in `fixtures/*/jasper-xlsx/`, so `cargo test` checks them without Java.
 
 `tools/pdfua.sh` renders every fixture as a tagged PDF and checks it against PDF/UA-1 with
@@ -792,12 +804,10 @@ not compared with Jasper's.
 | 94-group-time-page-footer | Nested groups whose pages end between a group's footer and the next header, before the outer group's footer and inside a group, with a page footer showing each group's total with `evaluationTime="Group"` and the values where the page ends | identical (6.20.6 and 7.1.1) |
 | 95-tall-title-band-move | A 230-point title followed by a 280-point detail band holding a table as tall: the band starts on the next page instead of splitting under the title, and its table runs on over the pages after | identical (6.20.6 and 7.1.1) |
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
-| 101-ignore-pagination | `isIgnorePagination`: a report with its title and summary on pages of their own, groups that start a page, page and column breaks, and column, page and last page footers, all on one page as tall as its content | identical (6.20.6) |
-| 102-ignore-pagination-book | A report book with `isIgnorePagination`: each part is one page, but the one given `IS_IGNORE_PAGINATION` false; the book's page numbers | identical (6.20.6) |
-| 115-exact-numbers | `Long`, `BigInteger` and `BigDecimal` values of 16 to 27 digits, from JSON numbers and strings: printed, with a pattern, in arithmetic and comparisons, as group keys and in sums and averages; numbers too large for `Integer`, `Short` and `Byte` | identical (6.20.6) |
-| 116-iso-dates-and-times | Dates, timestamps and `java.sql.Time` values as `java.time` writes them: with and without seconds, fractions, offsets and zone names, with and without a pattern | identical (6.20.6) |
 | 97-frame-draw-borders | Frames with padding and `borderSplitType="DrawBorders"` that split over three pages: the top and bottom borders are drawn on every piece | identical (6.20.6) |
 | 98-frame-continuation | A row whose framed text goes on over the next page: the gap under the frame is kept there | identical (6.20.6) |
+| 101-ignore-pagination | `isIgnorePagination`: a report with its title and summary on pages of their own, groups that start a page, page and column breaks, and column, page and last page footers, all on one page as tall as its content | identical (6.20.6) |
+| 102-ignore-pagination-book | A report book with `isIgnorePagination`: each part is one page, but the one given `IS_IGNORE_PAGINATION` false; the book's page numbers | identical (6.20.6) |
 | 103-band-breaks | Page breaks (`<break>`) in the title, group headers and footers, the detail and the summary: in the middle of a band, two in one, at its top and bottom, in a frame, under a text that stretches, with `printWhenExpression`, `splitType="Prevent"`, a text printed again where the band goes on and a box as tall as the band | identical (6.20.6) |
 | 104-column-breaks | Column and page breaks in a two-column report: in either column, at the top of one, at the end of a band, both in one band, in group bands and the summary | identical (6.20.6) |
 | 105-horizontal-breaks | The same bands filled across (`printOrder="Horizontal"`), where what is under a break in the detail is not printed | identical (6.20.6) |
@@ -806,6 +816,9 @@ not compared with Jasper's.
 | 108-subreport-headers-only | Subreports and tables that start with 12 to 60 points left on the page: their headers and footers print there, or their title, and they go on on the next page with its number and its row counts | identical (6.20.6) |
 | 109-subreport-exact-bottom | Subreports that end exactly at the bottom of the page, a point above it or past it, with and without space under them in their band (which takes a page more) | identical (6.20.6) |
 | 110-html-list-text | HTML lists: numbered from any number, with letters and Roman numerals (`type`, `start`), nested, with text around and after them, several paragraphs in an item, empty items | identical (6.20.6), its CSV too |
+| 113-lines-and-empty-texts | Lines in a colored frame, opaque (as they are without a `mode`), transparent and with a color of their own, texts on opaque white and on nothing, and empty texts: what decides the cells of a worksheet and the rows of a CSV | identical (6.20.6) |
+| 115-exact-numbers | `Long`, `BigInteger` and `BigDecimal` values of 16 to 27 digits, from JSON numbers and strings: printed, with a pattern, in arithmetic and comparisons, as group keys and in sums and averages; numbers too large for `Integer`, `Short` and `Byte` | identical (6.20.6) |
+| 116-iso-dates-and-times | Dates, timestamps and `java.sql.Time` values as `java.time` writes them: with and without seconds, fractions, offsets and zone names, with and without a pattern | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,
@@ -821,7 +834,7 @@ for these two: only the page count is compared. Their XLSX and CSV are identical
 
 ⁴ JasperReports does not hyphenate (`ferroreport.text.hyphenate` is ferroreport's own property,
 which JasperReports ignores), so only the page count is compared; the parts of the page that are
-not hyphenated are identical.
+not hyphenated are identical. With the property off, its XLSX and CSV are identical too.
 
 To run it yourself you need a JDK and the JasperReports jars (`jasperreports`,
 `jasperreports-fonts` and their dependencies) in one directory, which Maven can fill:

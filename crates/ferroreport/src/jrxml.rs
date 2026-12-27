@@ -3257,7 +3257,7 @@ impl Parser {
 
     fn styled_parts(&mut self, n: &Node, kind: &str, props: &StyleProps) -> Result<StyledParts> {
         let forecolor = props.forecolor.unwrap_or(Color::BLACK);
-        let is_graphic = matches!(kind, "rectangle" | "ellipse");
+        let is_graphic = matches!(kind, "rectangle" | "ellipse" | "line");
         // Images are transparent unless a mode is given (Jasper 6 default).
         let mode = props.mode.unwrap_or(if is_graphic { Mode::Opaque } else { Mode::Transparent });
 

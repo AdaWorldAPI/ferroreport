@@ -732,7 +732,7 @@ impl<W: std::io::Write> XlsxStream<W> {
         if self.pages_done == 0 {
             // A report without pages: JasperReports still writes one empty row the height of a
             // page, and no anchor for it.
-            let xf = self.styles.xf(0, Color::WHITE, 0, 0, "wrapText=\"true\"", false);
+            let xf = self.styles.xf(0, None, 0, 0, "wrapText=\"true\"", false);
             let _ = writeln!(
                 end,
                 "<row r=\"1\" customHeight=\"1\" ht=\"{}\">\n<c r=\"A1\" s=\"{xf}\" t=\"inlineStr\"/>\n</row>",
@@ -1296,7 +1296,8 @@ impl Styles {
                     Border::Sides(b) => self.border(b),
                     Border::Diagonal { up, pen } => self.diagonal(up, pen),
                 };
-                (self.xf(0, style.back.unwrap_or(Color::WHITE), border, 0, "wrapText=\"true\"", false), String::new())
+                // An opaque element's own background, over that of the frame around it.
+                (self.xf(0, e.back.or(style.back), border, 0, "wrapText=\"true\"", false), String::new())
             }
         }
     }
@@ -1327,8 +1328,11 @@ impl Styles {
         Self::intern(&mut self.borders, &mut self.lookup, xml)
     }
 
-    fn xf(&mut self, font: usize, back: Color, border: usize, numfmt: usize, alignment: &str, locked: bool) -> usize {
-        let key = format!("{font}|{}|{border}|{numfmt}|{alignment}|{locked}", hex(back));
+    /// A cell format, added when new. Cells without a background are filled in white, and have
+    /// formats of their own, apart from those of opaque white elements, as in JasperReports.
+    fn xf(&mut self, font: usize, back: Option<Color>, border: usize, numfmt: usize, alignment: &str, locked: bool) -> usize {
+        let key = format!("{font}|{}|{border}|{numfmt}|{alignment}|{locked}", back.map(hex).unwrap_or_default());
+        let back = back.unwrap_or(Color::WHITE);
         if let Some(&i) = self.index.get(&key) {
             return i;
         }
@@ -1350,7 +1354,7 @@ impl Styles {
             return xf;
         }
         let border = self.border(boxed);
-        let xf = self.xf(0, style.back.unwrap_or(Color::WHITE), border, 0, "wrapText=\"true\"", false);
+        let xf = self.xf(0, style.back, border, 0, "wrapText=\"true\"", false);
         if plain {
             self.plain = Some(xf);
         }
@@ -1407,8 +1411,7 @@ impl Styles {
             (Some(_), None, Some(p)) => self.numfmt(p),
             _ => 0,
         };
-        let back = style.back.unwrap_or(Color::WHITE);
-        let xf = self.xf(font, back, border, numfmt, &alignment, true);
+        let xf = self.xf(font, style.back, border, numfmt, &alignment, true);
         let content = match (formula, number) {
             (Some((f, true)), Some(n)) => format!("<f>{}</f><v>{}</v>", escape(f), java_double(n)),
             (Some((f, _)), _) => format!("<f>{}</f>", escape(f)),
@@ -1769,6 +1772,97 @@ pub(crate) fn encode_png(width: u32, height: u32, samples: &[u8], gray: bool, al
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The worksheet and the styles of a report without rows, and its CSV.
+    fn exported(template: &str) -> (String, String, String) {
+        let report = crate::parse(template).unwrap();
+        let mut r = crate::Renderer::new();
+        let doc = r.fill(&report, &[], crate::params_from_json(&report, &serde_json::json!({})).unwrap()).unwrap();
+        let parts = crate::zip::tests::read(&write_xlsx(&doc, &r.fonts, &XlsxOptions::default()).unwrap());
+        let part = |name: &str| String::from_utf8(parts.iter().find(|(n, _)| n == name).unwrap().1.clone()).unwrap();
+        (part("xl/worksheets/sheet1.xml"), part("xl/styles.xml"), crate::csv::write_csv(&doc, &Default::default()))
+    }
+
+    fn title(elements: &str) -> String {
+        format!(
+            r#"<jasperReport name="t" whenNoDataType="AllSectionsNoDetail" pageWidth="200" pageHeight="100" columnWidth="200" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"><title><band height="100">{elements}</band></title></jasperReport>"#
+        )
+    }
+
+    /// The number of a cell's format.
+    fn format_of(sheet: &str, cell: &str) -> usize {
+        let at = sheet.split(&format!("<c r=\"{cell}\" s=\"")).nth(1).unwrap_or_else(|| panic!("no cell {cell}"));
+        at.split('"').next().unwrap().parse().unwrap()
+    }
+
+    /// The fill color of a cell format.
+    fn fill_of(styles: &str, xf: usize) -> String {
+        let xfs = styles.split("<cellXfs>").nth(1).unwrap();
+        let line = xfs.trim_start().lines().nth(xf).unwrap();
+        let fill: usize = line.split("fillId=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+        let line = styles.split("<fills>").nth(1).unwrap().trim_start().lines().nth(fill).unwrap();
+        line.split("rgb=\"").nth(1).unwrap().split('"').next().unwrap().to_string()
+    }
+
+    #[test]
+    fn opaque_white_and_no_background_are_two_formats() {
+        let text = |y: u32, mode: &str| {
+            format!(r#"<staticText><reportElement{mode} x="0" y="{y}" width="200" height="20"/><text>a</text></staticText>"#)
+        };
+        let (sheet, styles, _) =
+            exported(&title(&[text(0, ""), text(20, r##" mode="Opaque" backcolor="#FFFFFF""##), text(40, "")].concat()));
+        let [a, b, c] = ["A1", "A2", "A3"].map(|cell| format_of(&sheet, cell));
+        assert_eq!(a, c);
+        assert_ne!(a, b);
+        assert_eq!(fill_of(&styles, a), "FFFFFFFF");
+        assert_eq!(fill_of(&styles, b), "FFFFFFFF");
+    }
+
+    #[test]
+    fn lines_are_opaque_in_a_frame() {
+        let frame = |line: &str| {
+            title(&format!(
+                r##"<frame><reportElement mode="Opaque" x="0" y="0" width="200" height="40" backcolor="#CCCCCC"/><line><reportElement{line} x="50" y="10" width="100" height="1"/></line></frame>"##
+            ))
+        };
+        for (line, color) in [("", "FFFFFFFF"), (r#" mode="Transparent""#, "FFCCCCCC"), (r##" backcolor="#FF0000""##, "FFFF0000")]
+        {
+            let (sheet, styles, _) = exported(&frame(line));
+            assert_eq!(fill_of(&styles, format_of(&sheet, "B2")), color, "{line}");
+            assert_eq!(fill_of(&styles, format_of(&sheet, "A2")), "FFCCCCCC", "{line}");
+        }
+    }
+
+    #[test]
+    fn the_last_column_footers_of_a_table_are_in_a_frame() {
+        // The cell below the first column's footer, shorter than those of the columns beside it,
+        // is on the frame's bottom edge, as the one before it is.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/72-page-footer-no-stretch");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let report = crate::parse(&read("report.jrxml")).unwrap();
+        let records = crate::data::records_from_json(&report, &serde_json::from_str(&read("data.json")).unwrap()).unwrap();
+        let mut r = crate::Renderer::new();
+        let doc = r.fill(&report, &records, crate::params_from_json(&report, &serde_json::json!({})).unwrap()).unwrap();
+        let parts = crate::zip::tests::read(&write_xlsx(&doc, &r.fonts, &XlsxOptions::default()).unwrap());
+        let sheet = String::from_utf8(parts.iter().find(|(n, _)| n == "xl/worksheets/sheet1.xml").unwrap().1.clone()).unwrap();
+        assert_eq!(format_of(&sheet, "C57"), format_of(&sheet, "B57"));
+        // On the pages before, the column footers are the page's own, without a frame.
+        assert_ne!(format_of(&sheet, "C19"), format_of(&sheet, "B19"));
+    }
+
+    #[test]
+    fn empty_texts_have_their_place_in_csv() {
+        let text = |x: u32, y: u32, text: &str| {
+            format!(
+                r#"<staticText><reportElement x="{x}" y="{y}" width="50" height="20"/><text><![CDATA[{text}]]></text></staticText>"#
+            )
+        };
+        let (.., csv) = exported(&title(&[text(0, 0, "a"), text(0, 20, ""), text(50, 20, ""), text(0, 40, "b")].concat()));
+        assert_eq!(csv, "a,\n,\nb,\n");
+        // A row with nothing to write, not even a comma, is no row.
+        let (.., csv) = exported(&title(&[text(0, 0, "a"), text(0, 20, ""), text(0, 40, "b")].concat()));
+        assert_eq!(csv, "a\nb\n");
+    }
 
     /// Our workbook parts for a fixture, next to the ones JasperReports 6.20 wrote for it
     /// (kept in `fixtures/<name>/jasper-xlsx/`, so this runs without Java).

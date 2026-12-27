@@ -1,9 +1,10 @@
 name: JasperReports
 
-# Every fixture rendered by this build and by JasperReports itself, and the pages compared pixel
-# by pixel (tools/compare.py): what the README promises, checked on each pull request. It fails
-# when a fixture that is not marked APPROXIMATE differs; the diff pictures are in the `jasper`
-# artifact. Push to a branch named jasper/<something> to run it without a pull request.
+# Every fixture rendered by this build and by JasperReports itself, the pages compared pixel by
+# pixel (tools/compare.py) and the XLSX and CSV byte by byte (tools/compare_sheets.py): what the
+# README promises, checked on each pull request. It fails when a fixture that is not marked
+# APPROXIMATE differs, or a sheet for a reason not in compare_sheets.py; the diff pictures and
+# the workbooks are in the `jasper` artifact. Push to a branch named jasper/<something> to run it without a pull request.
 on:
   pull_request:
     paths-ignore:
@@ -78,10 +79,16 @@ jobs:
           JASPER_LIB: ${{ github.workspace }}/target/jasper-lib
         run: |
           export ORACLE_JAVA_GROOVY="$JAVA_HOME_17_X64/bin/java"
-          python3 tools/compare_sheets.py
+          status=0
+          python3 tools/compare_sheets.py > sheets.txt 2>&1 || status=$?
+          cat sheets.txt
+          { echo '```'; cat sheets.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: jasper
-          path: target/compare
+          path: |
+            target/compare
+            target/compare-sheets
           retention-days: 7

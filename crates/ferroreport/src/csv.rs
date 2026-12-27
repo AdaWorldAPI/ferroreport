@@ -36,9 +36,7 @@ pub fn write_csv(doc: &PrintDocument, options: &CsvOptions) -> String {
 
 /// Appends the CSV rows of one page.
 pub fn page_csv(items: &[PrintItem], page_width: f32, page_height: f32, options: &CsvOptions, out: &mut String) {
-    let mut nodes = grid::nodes(items);
-    // A text with nothing in it takes no place in the CSV grid, as in JasperReports.
-    nodes.retain(|n| !matches!(&n.what, What::Text(t) if t.text.is_empty()));
+    let nodes = grid::nodes(items);
     let width = page_width.round() as i32;
     let height = page_height.round() as i32;
     // Each page has its own columns: those where one of its texts starts.
@@ -55,8 +53,13 @@ pub fn page_csv(items: &[PrintItem], page_width: f32, page_height: f32, options:
             }
             fields.push(field(cell, options));
         }
-        out.push_str(&fields.join(&options.delimiter));
-        out.push_str(&options.record_delimiter);
+        // An empty text has its row and its column like any other; only a row that comes out
+        // with nothing in it, not even a delimiter, is left out (`JRCsvExporter.exportPage`).
+        let row = fields.join(&options.delimiter);
+        if !row.is_empty() {
+            out.push_str(&row);
+            out.push_str(&options.record_delimiter);
+        }
     }
 }
 

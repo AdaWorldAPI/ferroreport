@@ -156,6 +156,20 @@ def fixture_args(fx: Path, out: Path) -> list:
     return args
 
 
+def reference_env(fx: Path) -> dict:
+    """The environment of the reference run (tools/oracle/run.sh) of fixture `fx`."""
+    env = dict(os.environ)
+    # Groovy templates need JasperReports on Java 17 (ORACLE_JAVA_GROOVY): its Groovy 4.0.8
+    # cannot compile on Java 21. The rest run on the default Java, whose dates (Java 21)
+    # are the ones ferroreport follows.
+    if os.environ.get("ORACLE_JAVA_GROOVY") and 'language="groovy"' in (fx / "report.jrxml").read_text(errors="replace"):
+        env["ORACLE_JAVA"] = os.environ["ORACLE_JAVA_GROOVY"]
+    # A fixture's own JasperReports font extension, which goes on the class path.
+    if (fx / "jasper-extension").is_dir():
+        env["ORACLE_CLASSPATH"] = str(fx / "jasper-extension")
+    return env
+
+
 def run(cmd: list, cwd=None, env=None) -> tuple:
     t0 = time.perf_counter()
     p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
@@ -192,15 +206,7 @@ def main() -> int:
             cmd.append(str(params))
         # Run Jasper from the fixture directory so relative resource paths resolve there.
         # A fixture filled from a database needs a JDBC driver for the reference run.
-        # Groovy templates need JasperReports on Java 17 (ORACLE_JAVA_GROOVY): its Groovy 4.0.8
-        # cannot compile on Java 21. The rest run on the default Java, whose dates (Java 21)
-        # are the ones ferroreport follows.
-        env = dict(os.environ)
-        if os.environ.get("ORACLE_JAVA_GROOVY") and 'language="groovy"' in (fx / "report.jrxml").read_text(errors="replace"):
-            env["ORACLE_JAVA"] = os.environ["ORACLE_JAVA_GROOVY"]
-        # A fixture's own JasperReports font extension (font sets), as fontsets.txt below.
-        if (fx / "jasper-extension").is_dir():
-            env["ORACLE_CLASSPATH"] = str(fx / "jasper-extension")
+        env = reference_env(fx)
         pj, tj = run(cmd, cwd=fx, env=env) if not (fx / "data.sql").exists() else (None, 0.0)
         cmd = [args.bin, "render", str(fx / "report.jrxml"), "-o", str(ours_pdf), "-q", "--now", NOW]
         po, to = run(cmd + fixture_args(fx, out))

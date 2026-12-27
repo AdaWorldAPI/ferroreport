@@ -162,6 +162,34 @@ fn band(columns: &[FillColumn], cell_of: &CellOf, bottom_up: bool, tag: Tag) -> 
     Some(Band { height, split_type: SplitType::Prevent, print_when: None, elements })
 }
 
+/// `band` with all its elements in one frame, `width` wide and without a box.
+fn framed(band: &Band, width: f32) -> Band {
+    let frame = Element {
+        key: None,
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: band.height,
+        position_type: PositionType::Fix,
+        stretch_type: StretchType::NoStretch,
+        mode: Mode::Transparent,
+        forecolor: Color::BLACK,
+        backcolor: Color::WHITE,
+        print_when: None,
+        remove_line_when_blank: true,
+        print_when_detail_overflows: false,
+        print_repeated_values: true,
+        print_in_first_whole_band: false,
+        print_when_group_changes: None,
+        conditional: None,
+        tag: None,
+        link: None,
+        hints: None,
+        kind: ElementKind::Frame { children: band.elements.clone(), boxed: BoxStyle::plain(Color::BLACK) },
+    };
+    Band { elements: vec![frame], ..band.clone() }
+}
+
 fn group_cell<'c>(cells: &'c [(String, TableCell)], group: &str) -> Option<&'c TableCell> {
     cells.iter().find(|(n, _)| n == group).map(|(_, cell)| cell)
 }
@@ -193,7 +221,8 @@ pub fn report(table: &TableElement, columns: &[FillColumn], width: f32) -> Repor
 
     // With both column footers and a table footer, the last column footers go in the footer of
     // an outermost group (so they print before the table footer) and the last page has an
-    // empty page footer.
+    // empty page footer. They are in a frame there, which spreadsheets show in the borders of
+    // the cells below a shorter column footer (`TableReport.addSummaryGroup`).
     let mut last_page_footer = None;
     if let (Some(pf), Some(_)) = (&page_footer, &summary) {
         groups.insert(
@@ -206,7 +235,7 @@ pub fn report(table: &TableElement, columns: &[FillColumn], width: f32) -> Repor
                 reprint_header_on_each_page: false,
                 min_height_to_start_new_page: 0.0,
                 header: Vec::new(),
-                footer: vec![pf.clone()],
+                footer: vec![framed(pf, columns.iter().map(|c| c.width).sum())],
             },
         );
         last_page_footer = Some(Band { height: 0.0, split_type: SplitType::Prevent, print_when: None, elements: Vec::new() });

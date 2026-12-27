@@ -126,6 +126,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - When a title leaves no room for the page or column header, they start on the next page.
 - An element that stretches with its band ends, where the page cuts the band, as far above the cut
   as it was designed above the band's bottom.
+  that moved. `tools/compare_sheets.py` says which rows and cells differ and shows the lines around
+  each difference; the three fixtures with a known difference are listed in it with the reason.
+- **CSV**: an empty text has its row and its column, as in JasperReports. Before, a line with only
+  empty texts was missing. A row with nothing at all in it is still not written.
+- **XLSX**: a line inside a colored frame has a white cell unless its element is
+  `mode="Transparent"`, as in JasperReports, where lines are opaque. Opaque white cells and cells
+  without a background have separate formats, and the last column footers of a table with a table
+  footer are in a frame of their own; neither changes how a sheet looks.
 
 ## 1.11.0
 

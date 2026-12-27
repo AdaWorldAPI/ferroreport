@@ -312,7 +312,13 @@ impl<'a> Layout<'a, '_> {
         }
         let style = match &n.what {
             What::Text(t) => CellStyle { back: t.back, fore: Some(t.color), boxed: Some(sides(&t.boxed)) },
-            What::Shape(e, ..) => CellStyle { back: e.back, fore: Some(e.fore), boxed: e.boxed.as_ref().map(sides) },
+            What::Shape(e, ..) => CellStyle {
+                // A line is opaque unless the template says otherwise, which only Excel shows:
+                // elsewhere the color of the frame around it does.
+                back: e.back.filter(|_| !matches!(e.shape, Shape::Line { .. })),
+                fore: Some(e.fore),
+                boxed: e.boxed.as_ref().map(sides),
+            },
         };
         let (rows, cols) = if self.nature.span { (r2 - r1, c2 - c1) } else { (1, 1) };
         if self.nature.span {
