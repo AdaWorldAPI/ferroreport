@@ -23,7 +23,10 @@ jobs:
         run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
           case ${{ matrix.target }} in
-            template) cp fixtures/*/*.jrxml examples/*.ferro fuzz/corpus/template/ ;;
+            # Most templates are called report.jrxml: each is copied with its folder's name.
+            template)
+              for f in fixtures/*/*.jrxml; do cp "$f" "fuzz/corpus/template/$(basename "$(dirname "$f")")-$(basename "$f")"; done
+              cp examples/*.ferro fuzz/corpus/template/ ;;
             rows) for f in fixtures/*/data.json; do cp "$f" "fuzz/corpus/rows/$(basename $(dirname $f))"; done ;;
           esac
       - run: cargo fuzz run -O ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} -- -max_total_time=600 -timeout=20 -rss_limit_mb=3072
