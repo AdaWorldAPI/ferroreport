@@ -351,16 +351,24 @@ spreadsheet made from a template looks the way it did with Jasper:
   `net.sf.jasperreports.export.xls.pattern`.
 - JasperReports' Excel properties: `net.sf.jasperreports.export.xls.formula` on a text (a fixed
   `<property>` or a `<propertyExpression>`, such as `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`)
-  makes its cell a formula, which Excel works out when it opens the file;
+  makes its cell a formula, which Excel works out when it opens the file (LibreOffice shows the
+  value the report stored with it, unless the report's
+  `ferroreport.export.xls.formula.values="false"` leaves it out);
   `net.sf.jasperreports.export.xls.auto.filter` (`Start`, `End`) puts the autofilter from those
-  headings down to the last row; `net.sf.jasperreports.export.xls.freeze.row.edge` (`Top`,
-  `Bottom`) and `...freeze.column.edge` (`Left`, `Right`) on an element of the first page, or
-  `...freeze.row` and `...freeze.column` on the report, freeze the rows and columns before
-  them; `net.sf.jasperreports.export.xls.auto.fit.column` (on the report or on texts) makes a
-  column as wide as its widest text.
+  headings down to the last row of the detail, so totals are neither filtered nor sorted with the
+  rows (an `End` under the headings, as on a field of the detail, is the last row itself);
+  `net.sf.jasperreports.export.xls.freeze.row.edge` (`Top`, `Bottom`) and
+  `...freeze.column.edge` (`Left`, `Right`) on an element, or `...freeze.row` and
+  `...freeze.column` on the report, freeze the rows and columns before them (the first element
+  that asks, on any page); `net.sf.jasperreports.export.xls.auto.fit.column` (on the report or on
+  texts) makes a column as wide as its widest text, measured with its font, and widens the
+  columns a merged text covers until it fits.
 - `isIgnorePagination="true"` (or the `IS_IGNORE_PAGINATION` parameter, which wins) fills the
   report as one page as tall as its content, as JasperReports does: one block of rows with its
-  headings once, for every format.
+  headings once, for every format. Page and column breaks and groups that start a page are
+  ignored, and each part of a report book is one page. The page has no height limit: Excel and
+  ODS are written as they are filled (500,000 rows in about 120 MB) and CSV and HTML keep only
+  their own text in memory; the other formats, and books, hold the whole page.
 - Styles are valid SpreadsheetML (colors with their alpha, font properties in the schema's
   order), which the Open XML SDK's validator accepts (#298).
 - CSV has one row for every line where a text starts, and one field for every column where a
@@ -763,6 +771,8 @@ not compared with Jasper's.
 | 94-group-time-page-footer | Nested groups whose pages end between a group's footer and the next header, before the outer group's footer and inside a group, with a page footer showing each group's total with `evaluationTime="Group"` and the values where the page ends | identical (6.20.6 and 7.1.1) |
 | 95-tall-title-band-move | A 230-point title followed by a 280-point detail band holding a table as tall: the band starts on the next page instead of splitting under the title, and its table runs on over the pages after | identical (6.20.6 and 7.1.1) |
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
+| 101-ignore-pagination | `isIgnorePagination`: a report with its title and summary on pages of their own, groups that start a page, page and column breaks, and column, page and last page footers, all on one page as tall as its content | identical (6.20.6) |
+| 102-ignore-pagination-book | A report book with `isIgnorePagination`: each part is one page, but the one given `IS_IGNORE_PAGINATION` false; the book's page numbers | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,

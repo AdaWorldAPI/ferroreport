@@ -70,51 +70,101 @@ fn field(cell: &Cell<'_>, options: &CsvOptions) -> String {
     }
 }
 
-/// The columns of the one page of a report without pagination, given in strips (see
-/// [`crate::pagination`]): where one of its texts starts, in any strip. They are only all known
-/// at its end.
-#[derive(Debug, Default)]
-pub(crate) struct CsvColumns(std::collections::BTreeSet<i32>);
+/// The one page of a report without pagination, given in strips (see [`crate::pagination`]). Its
+/// columns are those where one of its texts starts, in any strip, only all known at its end: until
+/// then its rows are kept, packed in about the bytes they take in the CSV.
+#[derive(Default)]
+struct Strips {
+    /// Where the columns found so far start, in the order they were found, and their numbers.
+    columns: Vec<i32>,
+    numbers: std::collections::HashMap<i32, usize>,
+    /// The rows of each strip: how many fields each has, and for each its column's number, its
+    /// length and its text.
+    packed: Vec<Vec<u8>>,
+}
 
-impl CsvColumns {
-    fn add(&mut self, items: &[PrintItem], page_width: f32, height: f32) {
-        strip_grid(items, page_width, height, |xcuts, _| {
-            self.0.extend(xcuts.offsets.iter().zip(&xcuts.used).filter(|(_, used)| **used).map(|(x, _)| *x));
-        });
+/// Packs a number in as few bytes as it needs, seven bits in each.
+fn pack(mut n: usize, out: &mut Vec<u8>) {
+    while n > 0x7f {
+        out.push((n & 0x7f) as u8 | 0x80);
+        n >>= 7;
     }
+    out.push(n as u8);
 }
 
-/// Lays a strip of a page out as [`page_csv`] does, for `f`.
-fn strip_grid(items: &[PrintItem], page_width: f32, height: f32, f: impl FnOnce(&grid::Cuts, &grid::PageGrid<'_>)) {
-    let mut nodes = grid::nodes(items);
-    nodes.retain(|n| !matches!(&n.what, What::Text(t) if t.text.is_empty()));
-    let mut xcuts = grid::x_cuts(std::slice::from_ref(&nodes), page_width.round() as i32, NATURE);
-    let g = grid::layout(&nodes, &mut xcuts, height.round() as i32, NATURE);
-    f(&xcuts, &g);
-}
-
-/// The first pass over a report without pagination: its columns, and its strips while they are
-/// few enough to be written from them.
-pub(crate) struct FirstPass {
-    page_width: f32,
-    pub columns: CsvColumns,
-    pub kept: crate::pagination::Keep,
-}
-
-impl FirstPass {
-    pub fn new(page_width: f32, kept: crate::pagination::Keep) -> FirstPass {
-        FirstPass { page_width, columns: CsvColumns::default(), kept }
+/// The next number [`pack`] wrote.
+fn unpack(bytes: &mut &[u8]) -> usize {
+    let (mut n, mut shift) = (0, 0);
+    while let Some((&b, rest)) = bytes.split_first() {
+        *bytes = rest;
+        n |= ((b & 0x7f) as usize) << shift;
+        shift += 7;
+        if b & 0x80 == 0 {
+            break;
+        }
     }
+    n
 }
 
-impl crate::fill::PageSink for FirstPass {
-    fn page(&mut self, page: crate::print::PrintPage, fonts: &crate::fonts::FontSet) -> crate::Result<()> {
-        self.strip(page, 0.0, fonts)
+impl Strips {
+    fn add(&mut self, items: &[PrintItem], page_width: f32, height: f32, options: &CsvOptions) {
+        let mut nodes = grid::nodes(items);
+        nodes.retain(|n| !matches!(&n.what, What::Text(t) if t.text.is_empty()));
+        let mut xcuts = grid::x_cuts(std::slice::from_ref(&nodes), page_width.round() as i32, NATURE);
+        let g = grid::layout(&nodes, &mut xcuts, height.round() as i32, NATURE);
+        let mut here = vec![0; xcuts.used.len()];
+        for (ci, x) in xcuts.offsets.iter().enumerate().filter(|(ci, _)| xcuts.used[*ci]) {
+            here[ci] = *self.numbers.entry(*x).or_insert_with(|| {
+                self.columns.push(*x);
+                self.columns.len() - 1
+            });
+        }
+        let mut packed = Vec::new();
+        for (cells, _) in g.cells.iter().zip(&g.rows.used).filter(|(_, used)| **used) {
+            let texts = || cells.iter().enumerate().filter(|(_, c)| matches!(c, Cell::Element { .. }));
+            pack(texts().count(), &mut packed);
+            for (ci, cell) in texts() {
+                let text = field(cell, options);
+                pack(here[ci], &mut packed);
+                pack(text.len(), &mut packed);
+                packed.extend_from_slice(text.as_bytes());
+            }
+        }
+        packed.shrink_to_fit();
+        self.packed.push(packed);
     }
 
-    fn strip(&mut self, page: crate::print::PrintPage, height: f32, _fonts: &crate::fonts::FontSet) -> crate::Result<()> {
-        self.columns.add(&page.items, self.page_width, height);
-        self.kept.push(page, Some(height));
+    fn write(self, out: &mut impl std::io::Write, options: &CsvOptions) -> std::io::Result<()> {
+        // The place of each column on the page, by its number.
+        let mut order: Vec<usize> = (0..self.columns.len()).collect();
+        order.sort_unstable_by_key(|&n| self.columns[n]);
+        let mut place = vec![0; order.len()];
+        for (i, n) in order.into_iter().enumerate() {
+            place[n] = i;
+        }
+        let mut fields: Vec<&[u8]> = Vec::new();
+        for strip in &self.packed {
+            let mut rest = strip.as_slice();
+            while !rest.is_empty() {
+                fields.clear();
+                fields.resize(place.len(), &[]);
+                for _ in 0..unpack(&mut rest) {
+                    let (number, len) = (unpack(&mut rest), unpack(&mut rest));
+                    let (text, after) = rest.split_at(len.min(rest.len()));
+                    rest = after;
+                    if let Some(field) = place.get(number).and_then(|&i| fields.get_mut(i)) {
+                        *field = text;
+                    }
+                }
+                for (i, text) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.write_all(options.delimiter.as_bytes())?;
+                    }
+                    out.write_all(text)?;
+                }
+                out.write_all(options.record_delimiter.as_bytes())?;
+            }
+        }
         Ok(())
     }
 }
@@ -138,22 +188,19 @@ pub struct CsvStream<W: std::io::Write> {
     page_width: f32,
     page_height: f32,
     buf: String,
-    /// The columns of a report without pagination.
-    columns: Vec<i32>,
+    /// A report without pagination, written at the end.
+    strips: Option<Strips>,
 }
 
 impl<W: std::io::Write> CsvStream<W> {
     pub fn new(out: W, page_width: f32, page_height: f32, options: CsvOptions) -> CsvStream<W> {
-        CsvStream { out, options, page_width, page_height, buf: String::new(), columns: Vec::new() }
-    }
-
-    /// The columns of the page whose strips are written.
-    pub(crate) fn columns(mut self, columns: CsvColumns) -> CsvStream<W> {
-        self.columns = columns.0.into_iter().collect();
-        self
+        CsvStream { out, options, page_width, page_height, buf: String::new(), strips: None }
     }
 
     pub fn finish(mut self) -> crate::Result<W> {
+        if let Some(strips) = self.strips.take() {
+            strips.write(&mut self.out, &self.options).map_err(|e| crate::Error::Io(e.to_string()))?;
+        }
         self.out.flush().map_err(|e| crate::Error::Io(e.to_string()))?;
         Ok(self.out)
     }
@@ -167,21 +214,8 @@ impl<W: std::io::Write> crate::fill::PageSink for CsvStream<W> {
     }
 
     fn strip(&mut self, page: crate::print::PrintPage, height: f32, _fonts: &crate::fonts::FontSet) -> crate::Result<()> {
-        let (buf, columns, options) = (&mut self.buf, &self.columns, &self.options);
-        buf.clear();
-        strip_grid(&page.items, self.page_width, height, |xcuts, g| {
-            for (cells, _) in g.cells.iter().zip(&g.rows.used).filter(|(_, used)| **used) {
-                let mut fields = vec![String::new(); columns.len()];
-                for ((cell, x), _) in cells.iter().zip(&xcuts.offsets).zip(&xcuts.used).filter(|(_, used)| **used) {
-                    if let Ok(i) = columns.binary_search(x) {
-                        fields[i] = field(cell, options);
-                    }
-                }
-                buf.push_str(&fields.join(&options.delimiter));
-                buf.push_str(&options.record_delimiter);
-            }
-        });
-        self.out.write_all(self.buf.as_bytes()).map_err(|e| crate::Error::Io(e.to_string()))
+        self.strips.get_or_insert_default().add(&page.items, self.page_width, height, &self.options);
+        Ok(())
     }
 }
 

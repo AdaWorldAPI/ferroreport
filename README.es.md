@@ -405,15 +405,19 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   formato, el texto entre comillas y la moneda del locale incluidos (`¤#,##0.00` en `es_DO` es
   `"RD$"#,##0.00`), o el de `net.sf.jasperreports.export.xls.pattern`. También las propiedades
   de Excel de JasperReports: fórmulas (`net.sf.jasperreports.export.xls.formula`, fija o con
-  `<propertyExpression>`, por ejemplo `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`), autofiltro
-  (`...xls.auto.filter`: `Start`, `End`), filas y columnas inmovilizadas (`...freeze.row.edge`,
-  `...freeze.column.edge` en un elemento de la primera página, o `...freeze.row` y
-  `...freeze.column` en el reporte) y columnas tan anchas como su texto más ancho
-  (`...auto.fit.column`). Los estilos son SpreadsheetML válido para el validador del Open XML SDK
+  `<propertyExpression>`, por ejemplo `"SUM(C5:C" + ($V{REPORT_COUNT} + 4) + ")"`; con
+  `ferroreport.export.xls.formula.values="false"` en el reporte van sin el valor guardado y
+  LibreOffice las calcula al abrir), autofiltro hasta la última fila del detalle, sin los
+  totales (`...xls.auto.filter`: `Start`, `End`), filas y columnas inmovilizadas
+  (`...freeze.row.edge`, `...freeze.column.edge` en el primer elemento que lo pida, en cualquier
+  página, o `...freeze.row` y `...freeze.column` en el reporte) y columnas tan anchas como su
+  texto más ancho, medido con su fuente, textos combinados incluidos (`...auto.fit.column`). Los estilos son SpreadsheetML válido para el validador del Open XML SDK
   (#298).
 - `isIgnorePagination="true"` (o el parámetro `IS_IGNORE_PAGINATION`, que gana) llena el reporte
   en una sola página tan alta como su contenido, como JasperReports: en Excel, un solo bloque
-  de filas con los encabezados una vez.
+  de filas con los encabezados una vez. En un libro de reportes, cada parte es una página. No
+  tiene límite de altura: Excel y ODS se escriben mientras se llenan, y CSV y HTML solo tienen en
+  memoria su propio texto; los demás formatos, y los libros, tienen la página completa.
 - Crosstabs (tablas cruzadas): grupos de filas y columnas con totales al inicio o al final,
   varias medidas (suma, conteo, promedio, máximo, mínimo...), porcentajes del total general,
   orden por totales (`orderByExpression`), totales con `$V{medida_grupo_ALL}`,

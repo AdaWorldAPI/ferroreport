@@ -239,8 +239,9 @@ impl Renderer {
     }
 
     /// Fills a report that ignores pagination into one page as tall as its content, and
-    /// writes it in `format`. With rows that can be read again (`again`), a long spreadsheet or
-    /// CSV is written as it is filled, in a second pass; other formats take the whole page.
+    /// writes it in `format`. With rows that can be read again (`again`), a long spreadsheet is
+    /// written as it is filled, in a second pass; other formats take the whole page (a CSV and an
+    /// HTML page, only what they write of it).
     fn render_unpaged<'a, W: std::io::Write>(
         &mut self,
         report: &Report,
@@ -262,10 +263,10 @@ impl Renderer {
         let keep = || pagination::Keep::up_to(if again { xlsx::KEEP_ITEMS } else { usize::MAX });
         let (stats, kept, mut sheet) = match format {
             Format::Csv => {
-                let mut first = csv::FirstPass::new(report.page_width, keep());
-                let (stats, height) = fill(self, &mut first)?;
-                let stream = csv::CsvStream::new(out, report.page_width, height, self.csv.clone()).columns(first.columns);
-                (stats, first.kept.pages, Sheet::Csv(Box::new(stream)))
+                let mut sink = csv::CsvStream::new(out, report.page_width, 0.0, self.csv.clone());
+                let (stats, _) = fill(self, &mut sink)?;
+                sink.finish()?;
+                return Ok(stats);
             }
             Format::Xlsx | Format::Ods => {
                 let columns = xlsx::XlsxColumns::for_report(&office, report.page_height);
@@ -908,11 +909,8 @@ impl Renderer {
             data::records_from_json(report, rows)?
         };
         let mut out = Vec::new();
-        let stats = if matches!(format, Format::Xlsx | Format::Ods | Format::Odt)
-            || (format == Format::Csv && self.is_unpaged(report, &params, format))
-        {
-            // A workbook or an OpenDocument file may read the rows more than once, as does the
-            // CSV of a report without pages.
+        let stats = if matches!(format, Format::Xlsx | Format::Ods | Format::Odt) {
+            // A workbook or an OpenDocument file may read the rows more than once.
             let mut rows = || -> Result<RowIter> { Ok(Box::new(records.iter().cloned().map(Ok))) };
             self.render_rows_to(report, &mut rows, params, format, &mut out)?
         } else {
@@ -949,9 +947,8 @@ impl Renderer {
     }
 }
 
-/// The second pass of a workbook: an Excel or an OpenDocument sheet, or a CSV.
+/// The second pass of a workbook: an Excel or an OpenDocument sheet.
 enum Sheet<W: std::io::Write> {
-    Csv(Box<csv::CsvStream<W>>),
     Xlsx(Box<xlsx::XlsxStream<W>>),
     Ods(Box<ods::OdsStream<W>>),
 }
@@ -959,7 +956,6 @@ enum Sheet<W: std::io::Write> {
 impl<W: std::io::Write> Sheet<W> {
     fn sink(&mut self) -> &mut dyn PageSink {
         match self {
-            Sheet::Csv(s) => s.as_mut(),
             Sheet::Xlsx(s) => s.as_mut(),
             Sheet::Ods(s) => s.as_mut(),
         }
@@ -978,7 +974,6 @@ impl<W: std::io::Write> Sheet<W> {
 
     fn finish(self) -> Result<W> {
         match self {
-            Sheet::Csv(s) => s.finish(),
             Sheet::Xlsx(s) => s.finish(),
             Sheet::Ods(s) => s.finish(),
         }

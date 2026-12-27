@@ -7,8 +7,9 @@
 //! groups that start a page and titles and summaries on pages of their own are ignored. It hands
 //! the page on in strips of about [`STRIP_HEIGHT`] points, each with positions from its own top:
 //! positions are `f32`, which cannot tell half points apart some millions of points down, and the
-//! exporters that write as they go (Excel, OpenDocument spreadsheets, CSV) keep only a strip in
-//! memory. For the others the strips are joined into one page ([`join`]).
+//! exporters that take the strips as they come keep little in memory (Excel and OpenDocument
+//! spreadsheets one strip, CSV and HTML what they write). For the others the strips are joined
+//! into one page ([`join`]).
 //!
 //! @author Cristian Encarnacion
 

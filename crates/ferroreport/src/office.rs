@@ -37,7 +37,8 @@ pub const XLS_FORMULA: &str = "net.sf.jasperreports.export.xls.formula";
 /// without calculating find no value in those cells.
 pub const XLS_FORMULA_VALUES: &str = "ferroreport.export.xls.formula.values";
 /// Element property: the autofilter starts (`Start`), ends (`End`) or starts and ends
-/// (`Both`) at the element's cell.
+/// (`Both`) at the element's cell. It goes down to the last row of the detail, or to the row of an
+/// end under its headings.
 pub const XLS_AUTO_FILTER: &str = "net.sf.jasperreports.export.xls.auto.filter";
 /// Report property: the first row that scrolls (from 1); the rows above it are frozen.
 pub const XLS_FREEZE_ROW: &str = "net.sf.jasperreports.export.xls.freeze.row";

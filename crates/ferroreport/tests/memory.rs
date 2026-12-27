@@ -109,9 +109,9 @@ fn large_reports_take_the_memory_of_a_few_pages() {
         assert!(peak < streamed * 1.5 + 4.0, "{format:?}: {peak:.1} MiB, PDF and XLSX {streamed:.1} MiB");
     }
 
-    // Without pages, a spreadsheet and a CSV are written as they are filled too.
+    // Without pages, a spreadsheet is written as it is filled too, and a CSV keeps only its text.
     let long = lines(40_000);
-    for (format, passes) in [(Format::Xlsx, 2), (Format::Csv, 2)] {
+    for (format, passes) in [(Format::Xlsx, 2), (Format::Csv, 1)] {
         let (peak, bytes, asked) = render_with(&report, &long, format, true);
         eprintln!("{format:?} without pages: {peak:.1} MiB at most, {bytes} bytes written, rows read {asked} times");
         assert_eq!(asked, passes, "{format:?}");
