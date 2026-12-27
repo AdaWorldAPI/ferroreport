@@ -4,6 +4,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- **A library for .NET** (`bindings/dotnet`, .NET 8 or newer, no dependencies), with the design of
+  the Java one: `Ferroreport.Local()` runs the engine as a child process and
+  `Ferroreport.Server(uri, token)` talks to `ferroreport serve`. Rows stream from a `DbDataReader`
+  or any `IEnumerable`, and a `CancellationToken` stops the render. It is not on NuGet yet: its
+  README says how to reference the project or pack it, and `examples/integrations/aspnet-core` is
+  a service that uses it (#92).
+
 ## 1.12.0
 
 The largest release so far. Pages break, groups stay together, rows sort and HTML lists read as in
@@ -183,13 +192,6 @@ which were ignored), reports that use it come out different from 1.11.0.
   error (#97).
 - `tools/soak.py` keeps the server busy for minutes with every fixture, format and way to ask, and
   fails when memory, open files, threads or disk grow; it runs once a week in CI (#97).
-
-- **A library for .NET** (`bindings/dotnet`, .NET 8 or newer, no dependencies), with the design of
-  the Java one: `Ferroreport.Local()` runs the engine as a child process and
-  `Ferroreport.Server(uri, token)` talks to `ferroreport serve`. Rows stream from a `DbDataReader`
-  or any `IEnumerable`, and a `CancellationToken` stops the render. It is not on NuGet yet: its
-  README says how to reference the project or pack it, and `examples/integrations/aspnet-core` is
-  a service that uses it (#92).
 
 ## 1.11.0
 
