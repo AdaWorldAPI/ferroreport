@@ -66,7 +66,12 @@ cargo build --release
 JASPER_LIB=/path/to/jars python3 tools/compare.py            # all fixtures
 JASPER_LIB=/path/to/jars python3 tools/compare.py --only 02  # one fixture
 JASPER_LIB=/path/to/jars python3 tools/compare.py --explain  # and the words that moved, as text
+JASPER_LIB=/path/to/jars python3 tools/compare_sheets.py     # the XLSX and the CSV
 ```
+
+`compare_sheets.py` lists the rows and cells that differ, with the lines around each difference.
+A difference ferroreport has on purpose goes in its `KNOWN` table, with the reason and a function
+that undoes that difference alone; once it is gone, the fixture fails until the entry is removed.
 
 No Java at hand? The JasperReports workflow (`.github/workflows/jasper.yml`) runs all of it on
 every pull request, and on any branch named `jasper/<something>`: its log names each fixture that

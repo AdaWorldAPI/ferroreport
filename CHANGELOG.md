@@ -9,7 +9,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - **JasperReports in CI**: a workflow renders every fixture with JasperReports 6.20.6 and with
   ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
   byte). `tools/oracle/pom.xml` lists the jars, and `tools/compare.py --explain` names the words
-  that moved.
+  that moved. `tools/compare_sheets.py` says which rows and cells differ and shows the lines around
+  each difference; the three fixtures with a known difference are listed in it with the reason.
+- **CSV**: an empty text has its row and its column, as in JasperReports. Before, a line with only
+  empty texts was missing. A row with nothing at all in it is still not written.
+- **XLSX**: a line inside a colored frame has a white cell unless its element is
+  `mode="Transparent"`, as in JasperReports, where lines are opaque. Opaque white cells and cells
+  without a background have separate formats, and the last column footers of a table with a table
+  footer are in a frame of their own; neither changes how a sheet looks.
 
 ## 1.11.0
 

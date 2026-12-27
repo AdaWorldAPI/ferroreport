@@ -293,7 +293,9 @@ impl<W: std::io::Write> OdsStream<W> {
                     Shape::Line { pen, top_down } => crate::xlsx::line_border(node.w, node.h, *pen, *top_down),
                     Shape::Picture { .. } | Shape::Frame | Shape::Image { .. } => Border::Sides(style.boxed),
                 };
-                let ce = shape_style(&mut self.styles, style.back, border);
+                // The background a line was given; not the white it has without one.
+                let own = e.back.filter(|b| matches!(e.shape, Shape::Line { .. }) && *b != Color::WHITE);
+                let ce = shape_style(&mut self.styles, own.or(style.back), border);
                 let _ = write!(out, "<table:table-cell table:style-name=\"{ce}\"{span}>");
                 if let Some((href, placed)) =
                     odf::element_picture(&mut self.pictures, fonts, e, drawn, node.w as f32, node.h as f32)

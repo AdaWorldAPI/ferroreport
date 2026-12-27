@@ -857,8 +857,9 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 
       <h2 id="excel">Excel and CSV</h2>
       <p>A template that renders to PDF also exports to an Excel workbook (<code>.xlsx</code>) or a CSV file. Both follow JasperReports' own
-        exporters with their default settings, so the spreadsheet comes out the way it did with Jasper: every fixture in the test suite gives
-        the same worksheet, styles and CSV text as JasperReports 6.20, byte for byte.</p>
+        exporters with their default settings, so the spreadsheet comes out the way it did with Jasper: 94 of the 97 test templates both engines can
+        export give the same worksheet, styles and CSV text as JasperReports 6.20, byte for byte. The other three differ in hyphenation, which
+        JasperReports does not do, and in the text of some HTML lists.</p>
       <h3>Excel</h3>
       <ul>
         <li>All pages go on one sheet named after the report, one below the other, page margins included.</li>

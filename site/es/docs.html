@@ -858,8 +858,9 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 
       <h2 id="excel">Excel y CSV</h2>
       <p>Una plantilla que se genera en PDF también se exporta a un libro de Excel (<code>.xlsx</code>) o a un archivo CSV. Los dos siguen los
-        exportadores del propio JasperReports con su configuración por defecto, así que la hoja de cálculo sale como salía con Jasper: cada fixture de la batería de pruebas da
-        la misma hoja, los mismos estilos y el mismo texto CSV que JasperReports 6.20, byte por byte.</p>
+        exportadores del propio JasperReports con su configuración por defecto, así que la hoja de cálculo sale como salía con Jasper: 94 de las 97 plantillas de prueba que ambos
+        motores pueden exportar dan la misma hoja, los mismos estilos y el mismo texto CSV que JasperReports 6.20, byte por byte. Las otras tres
+        difieren en la separación silábica, que JasperReports no hace, y en el texto de algunas listas HTML.</p>
       <h3>Excel</h3>
       <ul>
         <li>Todas las páginas van en una hoja con el nombre del reporte, una debajo de otra, con los márgenes de página incluidos.</li>

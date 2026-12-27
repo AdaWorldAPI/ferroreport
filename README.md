@@ -22,11 +22,11 @@ JRXML and accessible by default. Against JasperReports itself it is about **200�
 [Leer en español](README.es.md)
 
 > Status: **stable since 1.0; the latest release is 1.11.0** ([what each release brought](CHANGELOG.md)).
-> All 48 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
+> All 91 comparable test templates render pixel for pixel like JasperReports 6.20, including band splitting, images (SVG too), subreports, tables, lists,
 > crosstabs, QR, PDF417, Barbecue and other barcodes, links, styled text and multi-column
 > layouts; charts are drawn as JasperReports 7 draws them (21 of its 24 chart samples come out
-> the same). All 49 that can be exported by both engines
-> give the same Excel and CSV files, all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
+> the same). Of the 97 both engines can export, 94 give the same Excel and CSV files and three differ
+> in [known places](#how-output-is-verified), all 51 pass veraPDF's PDF/UA-1, PDF/A-2a, PDF/A-3b and
 > (signed) PDF/A-2b checks, and JasperReports' own samples are checked against 6.20.6 and
 > 7.1.1. `ferroreport doctor` tells you whether everything in your template is supported; what
 > is not yet is listed under [compatibility](#compatibility). From 1.0 on, versions follow
@@ -364,7 +364,8 @@ spreadsheet made from a template looks the way it did with Jasper:
 - Styles are valid SpreadsheetML (colors with their alpha, font properties in the schema's
   order), which the Open XML SDK's validator accepts (#298).
 - CSV has one row for every line where a text starts, and one field for every column where a
-  text starts on that page.
+  text starts on that page. An empty text counts too; a row that would be left without anything,
+  not even a comma, is not written.
 
 ### PowerPoint (PPTX)
 
@@ -645,9 +646,20 @@ barcodes of every type as Barbecue draws them for JasperReports).
 
 `tools/compare_sheets.py` does the same for spreadsheets: both engines export every fixture to
 XLSX and CSV, and the worksheet XML, the styles XML and the CSV text must be byte for byte the
-same, and every picture anchored to the same cells. All 54 fixtures it can compare pass (48-sql
-needs a JDBC driver for the reference; 57-hyphenation differs by design, its row heights following
-the hyphenated lines). Jasper's output for six
+same (once the alpha of colors and the order of font properties, which do not show, are put in one
+form), and every picture anchored to the same cells. The workflow runs it on every pull request
+too. Of the 97 fixtures it can compare (48-sql needs a JDBC driver for the reference), 94 are the
+same, and three are but for a known difference, which the tool names and leaves out of the
+comparison:
+
+- 57-hyphenation: JasperReports does not hyphenate, so it is compared with hyphenation off.
+- 63-paragraphs: JasperReports writes an empty line before a text that starts with an HTML list,
+  which its PDF does not have and its row has no room for. ferroreport does not write it.
+- 96-html-empty-paragraphs: the same empty line, and the text of lists with line breaks or empty
+  items in them, or with an empty paragraph after them, still differs (#276). The texts without a
+  list, the sizes and the styles are the same.
+
+Jasper's output for six
 of them is kept in `fixtures/*/jasper-xlsx/`, so `cargo test` checks them without Java.
 
 `tools/pdfua.sh` renders every fixture as a tagged PDF and checks it against PDF/UA-1 with
@@ -782,7 +794,7 @@ for these two: only the page count is compared. Their XLSX and CSV are identical
 
 ⁴ JasperReports does not hyphenate (`ferroreport.text.hyphenate` is ferroreport's own property,
 which JasperReports ignores), so only the page count is compared; the parts of the page that are
-not hyphenated are identical.
+not hyphenated are identical. With the property off, its XLSX and CSV are identical too.
 
 To run it yourself you need a JDK and the JasperReports jars (`jasperreports`,
 `jasperreports-fonts` and their dependencies) in one directory, which Maven can fill:
