@@ -28,6 +28,10 @@ unicode-linebreak = "0.1"
 # English, Spanish, French, Italian, Portuguese and Catalan embedded (about 60 KB);
 # feature `hyphenation-all` embeds every language hypher has (about 1.1 MB more).
 hypher = { version = "0.1.8", default-features = false, features = ["alloc", "english", "spanish", "french", "italian", "portuguese", "catalan"], optional = true }
+# Words of Thai, Lao, Khmer and Myanmar text, which has no spaces between them, for its line
+# breaks (`words`), with the ICU dictionaries (feature `dictionary-breaks`, about 1.8 MB) or
+# models (`model-breaks`, about 0.3 MB). 2.2 is the last version for Rust 1.86.
+icu_segmenter = { version = "2.2", default-features = false, features = ["compiled_data"], optional = true }
 miniz_oxide = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
@@ -64,7 +68,9 @@ getrandom = { version = "0.2", features = ["js"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [features]
-default = ["hyphenation"]
+default = ["hyphenation", "dictionary-breaks"]
+dictionary-breaks = ["dep:icu_segmenter"]
+model-breaks = ["dep:icu_segmenter", "icu_segmenter/lstm"]
 hyphenation = ["dep:hypher"]
 hyphenation-all = ["hyphenation", "hypher/full"]
 

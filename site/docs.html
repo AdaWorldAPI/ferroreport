@@ -608,7 +608,10 @@ psql -At -c "select row_to_json(s) from sales s" | { echo '{"params": {"YEAR": 2
         Without a place to write, documents over <code>--spool-memory</code> are answered with <code>507</code>.</p>
       <p>These promises are checked on every change by <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/http_check.py"><code>tools/http_check.py</code></a>:
         a million rows, 50 clients at once, a client that leaves half way, a wrong row in each mode, and the same bytes as the command
-        line for every test report.</p>
+        line for every test report. Once a week <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/soak.py"><code>tools/soak.py</code></a> keeps the server busy for half an
+        hour with reports of every kind and checks that its memory, open files, threads and disk do not grow. Built for Linux with
+        the GNU C library, the server uses one memory arena per processor (two at least), so that it stays near what it needs;
+        set <code>MALLOC_ARENA_MAX</code> to choose another number.</p>
 
       <h2 id="js">JavaScript</h2>
       <p>For Node.js 18+, Deno, Bun and browsers. The engine is WebAssembly: no native build step, no JVM.</p>
@@ -1164,6 +1167,16 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
       <p>The patterns of English, Spanish, French, Italian, Portuguese and Catalan are built in (about 60 KB). Rust users who need
         more build with the <code>hyphenation-all</code> feature (the 48 languages of <code>hypher</code>, about 1.1 MB more), or without
         default features to leave hyphenation out. A language without patterns is not hyphenated.</p>
+
+      <h2 id="line-breaks">Thai, Lao, Khmer and Myanmar lines</h2>
+      <p>These scripts have no spaces between words, so a line breaks where a dictionary says a word ends, whatever the locale. The
+        dictionaries are ICU's. JasperReports breaks Thai the same way only when the Java runtime itself runs in Thai
+        (<code>-Duser.language=th</code>) and the report sets
+        <code>net.sf.jasperreports.export.pdf.force.linebreak.policy</code>, with Java's own dictionary, and lines can still differ where the two know different words;
+        otherwise, and in Lao, Khmer and Myanmar always, it breaks at spaces and cuts words where the line ends. To choose a break
+        yourself, put a zero-width space (<code>U+200B</code>) there. The JavaScript package finds the words with ICU's models, a
+        sixth of the size, so it can break some lines elsewhere. Rust users can choose: <code>dictionary-breaks</code> (on by
+        default, about 1.8 MB), <code>model-breaks</code> (about 0.3 MB, without default features), or neither.</p>
 
       <h2 id="locale">Locale and dates</h2>
       <p>The locale decides how patterns such as <code>#,##0.00</code> and <code>dd MMMM yyyy</code> are written: decimal and grouping

@@ -609,7 +609,10 @@ psql -At -c "select row_to_json(s) from sales s" | { echo '{"params": {"YEAR": 2
         Sin un lugar donde escribir, los documentos de más de <code>--spool-memory</code> se responden con <code>507</code>.</p>
       <p>Estas promesas se comprueban en cada cambio con <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/http_check.py"><code>tools/http_check.py</code></a>:
         un millón de filas, 50 clientes a la vez, un cliente que se va a la mitad, una fila incorrecta en cada modo, y los mismos bytes que la línea
-        de comandos para cada reporte de prueba.</p>
+        de comandos para cada reporte de prueba. Una vez por semana <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/soak.py"><code>tools/soak.py</code></a> mantiene el servidor
+        ocupado media hora con reportes de todo tipo y comprueba que su memoria, archivos abiertos, hilos y disco no crecen. Compilado
+        para Linux con la biblioteca C de GNU, el servidor usa una arena de memoria por procesador (dos como mínimo), para quedarse
+        cerca de lo que necesita; define <code>MALLOC_ARENA_MAX</code> para elegir otro número.</p>
 
       <h2 id="js">JavaScript</h2>
       <p>Para Node.js 18+, Deno, Bun y navegadores. El motor es WebAssembly: sin compilación nativa, sin JVM.</p>
@@ -1165,6 +1168,17 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
       <p>Los patrones de inglés, español, francés, italiano, portugués y catalán vienen incluidos (unos 60 KB). Quien usa Rust y necesita
         más compila con la feature <code>hyphenation-all</code> (los 48 idiomas de <code>hypher</code>, unos 1.1 MB más), o sin las
         features por defecto para dejar fuera la separación en sílabas. Un idioma sin patrones no se separa en sílabas.</p>
+
+      <h2 id="line-breaks">Líneas en tailandés, lao, jemer y birmano</h2>
+      <p>Estas escrituras no ponen espacios entre palabras, así que una línea se corta donde un diccionario dice que termina una palabra,
+        sea cual sea el locale. Los diccionarios son los de ICU. JasperReports corta el tailandés igual solo cuando la propia máquina de
+        Java corre en tailandés (<code>-Duser.language=th</code>) y el reporte define
+        <code>net.sf.jasperreports.export.pdf.force.linebreak.policy</code>, con el diccionario de Java, y las líneas pueden diferir donde los
+        dos conocen palabras distintas; si no, y siempre en lao, jemer y birmano, corta en los espacios y parte las palabras donde
+        termina la línea. Para elegir tú un corte, pon ahí un espacio de ancho cero (<code>U+200B</code>). El paquete de JavaScript
+        encuentra las palabras con los modelos de ICU, de la sexta parte del tamaño, y puede cortar algunas líneas en otro lugar.
+        Quien usa Rust puede elegir: <code>dictionary-breaks</code> (activa por defecto, unos 1.8 MB), <code>model-breaks</code> (unos
+        0.3 MB, sin las features por defecto) o ninguna.</p>
 
       <h2 id="locale">Locale y fechas</h2>
       <p>El locale decide cómo se escriben patrones como <code>#,##0.00</code> y <code>dd MMMM yyyy</code>: los separadores decimales y de

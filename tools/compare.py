@@ -164,9 +164,15 @@ def reference_env(fx: Path) -> dict:
     # are the ones ferroreport follows.
     if os.environ.get("ORACLE_JAVA_GROOVY") and 'language="groovy"' in (fx / "report.jrxml").read_text(errors="replace"):
         env["ORACLE_JAVA"] = os.environ["ORACLE_JAVA_GROOVY"]
-    # A fixture's own JasperReports font extension, which goes on the class path.
-    if (fx / "jasper-extension").is_dir():
-        env["ORACLE_CLASSPATH"] = str(fx / "jasper-extension")
+    # A fixture's own JasperReports font extension, which goes on the class path. jasper-fonts is
+    # one for the reference run alone: it names the system's font files by their full path, which
+    # ferroreport takes from fonts.txt.
+    for extension in ("jasper-extension", "jasper-fonts"):
+        if (fx / extension).is_dir():
+            env["ORACLE_CLASSPATH"] = str(fx / extension)
+    # The locale of the Java runtime, which decides where Java breaks lines of Thai (java-locale).
+    if (fx / "java-locale").exists():
+        env["ORACLE_LOCALE"] = (fx / "java-locale").read_text().strip()
     return env
 
 
