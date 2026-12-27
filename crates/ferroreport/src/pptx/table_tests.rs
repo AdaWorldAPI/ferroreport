@@ -250,6 +250,23 @@ fn values_that_are_not_true_or_false_are_reported() {
     assert!(warnings("", &wrong).iter().any(|w| w.contains("ferroreport.export.pptx.table=\"maybe\"")));
 }
 
+/// A report written from a filled document (one without pages is) has its tables and theme too.
+#[test]
+fn a_report_without_pages_has_its_tables() {
+    let detail = rows(0, &[&["a", "b", "c"]], false);
+    let t = report(
+        &format!("{DETECT}<property name=\"ferroreport.export.pptx.theme.name\" value=\"Ceiba\"/>"),
+        &format!("<detail><band height=\"20\">{detail}</band></detail>"),
+    );
+    let data: Vec<Value> = (0..3000).map(|_| json!({})).collect();
+    let bytes = Renderer::new().render_json_as(&t, &json!(data), &json!({ "IS_IGNORE_PAGINATION": true }), Format::Pptx).unwrap();
+    assert!(validate(&bytes).is_empty());
+    let parts = crate::zip::tests::read(&bytes);
+    let part = |name: &str| String::from_utf8_lossy(&parts.iter().find(|(n, _)| n == name).unwrap().1).into_owned();
+    assert_eq!(part("ppt/slides/slide1.xml").matches("<a:tr ").count(), 3000);
+    assert!(part("ppt/theme/theme1.xml").contains("name=\"Ceiba\""));
+}
+
 #[test]
 fn links_stay_in_a_table() {
     let link = |y: i32| {

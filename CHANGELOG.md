@@ -14,6 +14,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   (`true` or `false`) on a band, frame, table, list, crosstab or text decides it, whatever is
   detected. With `ferroreport.export.pptx.tables`, texts that are only aligned (a form's labels
   and values, bullets and their texts, addresses side by side) are not taken for a table any more.
+- **PowerPoint:** a report that ignores pagination gets the native tables and the theme its
+  template asks for; they were left out.
 
 ## 1.11.0
 

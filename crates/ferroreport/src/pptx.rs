@@ -782,7 +782,7 @@ impl<W: std::io::Write> crate::fill::PageSink for PptxStream<W> {
 /// Exports a filled document to a PowerPoint presentation.
 pub fn write_pptx(doc: &crate::print::PrintDocument, fonts: &FontSet) -> crate::Result<Vec<u8>> {
     use crate::fill::PageSink;
-    let mut sink = PptxStream::new(Vec::new(), &doc.name, doc.page_width, doc.page_height)?;
+    let mut sink = PptxStream::new(Vec::new(), &doc.name, doc.page_width, doc.page_height)?.office(&doc.office);
     for page in &doc.pages {
         sink.page(page.clone(), fonts)?;
     }
