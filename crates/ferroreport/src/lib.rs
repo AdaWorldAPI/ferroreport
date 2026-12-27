@@ -337,9 +337,9 @@ impl Renderer {
                 let (styles, out) = measure.into_styles()?;
                 Sheet::Ods(Box::new(ods::OdsStream::streamed(out, columns, &report.name, page, options, styles)?))
             }
-            _ => Sheet::Xlsx(Box::new(
-                xlsx::XlsxStream::new(out, columns, &report.name, w, h, landscape, options)?.office(office),
-            )),
+            _ => {
+                Sheet::Xlsx(Box::new(xlsx::XlsxStream::new(out, columns, &report.name, w, h, landscape, options)?.office(office)))
+            }
         })
     }
 

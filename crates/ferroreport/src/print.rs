@@ -297,7 +297,9 @@ pub(crate) fn mark_data(item: &mut PrintItem) -> bool {
     match item {
         PrintItem::Text(t) => t.lines.first_mut().map(|line| line.data = true).is_some(),
         PrintItem::Cell(_, inner) => mark_data(inner),
-        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => items.iter_mut().any(mark_data),
+        PrintItem::Group(items) | PrintItem::Transform(_, items) | PrintItem::Paragraphs(_, items) => {
+            items.iter_mut().any(mark_data)
+        }
         _ => false,
     }
 }

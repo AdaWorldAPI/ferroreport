@@ -3139,7 +3139,7 @@ impl Parser {
     /// What an element asks of the Office exports (see [`crate::office`]): its fixed properties
     /// and the expression of a formula. Values that cannot be read are reported and left out.
     fn element_hints(&mut self, re: &Node) -> Option<std::sync::Arc<crate::office::ElementHints>> {
-        use crate::office::{ElementHints, ELEMENT_PROPERTIES, XLS_FORMULA};
+        use crate::office::{ElementHints, ELEMENT_PROPERTIES, XLS_FORMULA, XLS_FORMULA_VALUES};
         let mut hints = ElementHints::default();
         let mut any = false;
         for p in re.children_named("property") {
@@ -3167,6 +3167,9 @@ impl Parser {
                 Ok(None) => {}
                 Err(e) => self.warn(format!("property expression `{name}` is left out: {e}")),
             }
+        }
+        if self.report_properties.iter().any(|(n, v)| n == XLS_FORMULA_VALUES && v.trim().eq_ignore_ascii_case("false")) {
+            crate::office::without_value(&mut hints);
         }
         any.then(|| std::sync::Arc::new(hints))
     }

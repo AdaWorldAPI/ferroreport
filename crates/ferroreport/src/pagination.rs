@@ -66,45 +66,12 @@ pub(crate) fn unpaged(report: &Report) -> Report {
     r
 }
 
-/// The top and bottom of what an item draws, when it is laid out on the page itself.
-pub(crate) fn extent(item: &PrintItem) -> Option<(f32, f32)> {
+/// The top and bottom of the element an item is, as the grid of a spreadsheet sees it.
+pub(crate) fn edges(item: &PrintItem) -> Option<(f32, f32)> {
     match item {
         PrintItem::Cell(info, _) => Some((info.y, info.y + info.h)),
         PrintItem::Element(info) => Some((info.y, info.y + info.h)),
-        PrintItem::Link(info) => Some((info.y, info.y + info.h)),
-        PrintItem::Rect { y, h, .. } | PrintItem::Ellipse { y, h, .. } | PrintItem::Image { y, h, .. } => Some((*y, y + h)),
-        PrintItem::Line { y1, y2, .. } => Some((y1.min(*y2), y1.max(*y2))),
-        PrintItem::Shapes { y, .. } => Some((*y, *y)),
-        PrintItem::Text(t) => {
-            let top = t.lines.iter().map(|l| l.baseline - t.size).fold(f32::INFINITY, f32::min);
-            let bottom = t.lines.iter().map(|l| l.baseline).fold(f32::NEG_INFINITY, f32::max);
-            top.is_finite().then_some((top, bottom))
-        }
-        PrintItem::Group(items) | PrintItem::Paragraphs(_, items) => {
-            let mut out: Option<(f32, f32)> = None;
-            for (t, b) in items.iter().filter_map(extent) {
-                out = Some(match out {
-                    Some((t0, b0)) => (t0.min(t), b0.max(b)),
-                    None => (t, b),
-                });
-            }
-            out
-        }
-        PrintItem::Path { ops, .. } => {
-            let ys = ops.iter().flat_map(|op| match *op {
-                crate::print::PathOp::Move(_, y) | crate::print::PathOp::Line(_, y) => vec![y],
-                crate::print::PathOp::Quad(_, a, _, b) => vec![a, b],
-                crate::print::PathOp::Cubic(_, a, _, b, _, c) => vec![a, b, c],
-                crate::print::PathOp::Close => vec![],
-            });
-            let (mut top, mut bottom) = (f64::INFINITY, f64::NEG_INFINITY);
-            for y in ys {
-                top = top.min(y);
-                bottom = bottom.max(y);
-            }
-            top.is_finite().then_some((top as f32, bottom as f32))
-        }
-        PrintItem::Transform(..) => None,
+        _ => None,
     }
 }
 

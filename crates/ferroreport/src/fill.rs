@@ -939,7 +939,7 @@ fn hinted(
     if let Some(e) = &hints.formula {
         cell.formula = match eval(e, scope, env)? {
             Value::Null => None,
-            v => crate::office::formula(&v.to_java_string()),
+            v => crate::office::evaluated(cell.formula.as_deref(), &v.to_java_string()),
         };
     }
     if let PrintItem::Cell(info, _) = &mut item {
@@ -5871,29 +5871,32 @@ impl<'a> Filler<'a> {
     /// An element starts there anyway, so the grid of a spreadsheet is cut in the same rows as
     /// with the whole page at once.
     fn next_strip(&mut self, next: &BandLayout) -> Result<()> {
-        use crate::pagination::{extent, STRIP_HEIGHT};
+        use crate::pagination::{edges, STRIP_HEIGHT};
         let Some(wait) = self.strips.as_ref().map(|s| s.wait) else { return Ok(()) };
         if self.offset_y < STRIP_HEIGHT.max(wait) {
             return Ok(());
         }
-        let of = |item: &PrintItem, late: Option<&DeferredText>| late.map_or_else(|| extent(item), |d| Some((d.y, d.y + d.h)));
-        let top = next.items.iter().filter_map(|l| of(&l.item, l.deferred.as_ref())).map(|(t, _)| t).fold(f32::INFINITY, f32::min);
+        // A sink that only draws needs no care: a drawing may go past the end of its strip.
+        let grid = !self.images.skip_cells;
+        let of = |l: &Laid| l.deferred.as_ref().map_or_else(|| edges(&l.item), |d| Some((d.y, d.y + d.h)));
+        let top = if grid { next.items.iter().filter_map(of).map(|(top, _)| top).fold(f32::INFINITY, f32::min) } else { 0.0 };
         if !(top.is_finite() && top >= 0.0) {
             return Ok(());
         }
         let at = self.offset_y + top;
         let cut = (at + 1e-3).floor();
         // Not where an edge would be rounded to another point, unless the strip is getting long.
-        if at - cut > 2e-3 && self.offset_y < 4.0 * STRIP_HEIGHT {
+        if grid && at - cut > 2e-3 && self.offset_y < 4.0 * STRIP_HEIGHT {
             return Ok(());
         }
         let local = self.pages.len() - 1;
         let page = self.page_base + local;
         let above = |bottom: f32| bottom <= at + 1e-3;
-        let clear = self.pages[local].items.iter().filter_map(extent).all(|(_, b)| above(b))
-            && [&self.pending, &self.pending_final]
-                .into_iter()
-                .all(|list| list.iter().rev().take_while(|p| p.page >= page).all(|p| above(p.text.y + p.text.h)));
+        let clear = !grid
+            || self.pages[local].items.iter().filter_map(edges).all(|(_, b)| above(b))
+                && [&self.pending, &self.pending_final]
+                    .into_iter()
+                    .all(|list| list.iter().rev().take_while(|p| p.page >= page).all(|p| above(p.text.y + p.text.h)));
         if !clear {
             if let Some(s) = &mut self.strips {
                 s.wait = self.offset_y + STRIP_HEIGHT;
@@ -6635,8 +6638,7 @@ impl<'a> Filler<'a> {
                 column_number: self.column as i32 + 1,
                 // A subreport's pages are not the master's: its master values stay null.
                 master: (p.text.group.as_deref() == Some(MASTER_EVALUATION) && self.flow.is_none()).then(|| {
-                    book::master_pages(&self.params)
-                        .map_or((page + 1, total_pages), |(first, total)| (first + page + 1, total))
+                    book::master_pages(&self.params).map_or((page + 1, total_pages), |(first, total)| (first + page + 1, total))
                 }),
             };
             let d = &p.text;

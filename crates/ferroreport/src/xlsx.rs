@@ -1400,7 +1400,7 @@ impl Styles {
         };
         let alignment = format!("wrapText=\"true\" horizontal=\"{horizontal}\" vertical=\"{vertical}\"{rotation}");
         let hints = t.hints.as_deref();
-        let formula = hints.and_then(|h| h.formula.as_deref());
+        let formula = hints.and_then(|h| h.formula.as_deref()).map(crate::office::written);
         let number = t.number.filter(|n| (options.detect_cell_type || formula.is_some()) && n.is_finite());
         let numfmt = match (number, hints.and_then(|h| h.xls_pattern.as_deref()), &t.pattern) {
             (Some(_), Some(code), _) => Self::intern(&mut self.numfmts, &mut self.lookup, code.to_string()) + FIRST_NUMFMT,
@@ -1410,8 +1410,8 @@ impl Styles {
         let back = style.back.unwrap_or(Color::WHITE);
         let xf = self.xf(font, back, border, numfmt, &alignment, true);
         let content = match (formula, number) {
-            (Some(f), Some(n)) => format!("<f>{}</f><v>{}</v>", escape(f), java_double(n)),
-            (Some(f), None) => format!("<f>{}</f>", escape(f)),
+            (Some((f, true)), Some(n)) => format!("<f>{}</f><v>{}</v>", escape(f), java_double(n)),
+            (Some((f, _)), _) => format!("<f>{}</f>", escape(f)),
             (None, Some(n)) => format!("<v>{}</v>", java_double(n)),
             (None, None) => match () {
                 _ if t.text.is_empty() => String::new(),
