@@ -1,0 +1,36 @@
+name: Soak
+
+# The HTTP server kept busy for half an hour once a week (and by hand): memory, open files,
+# threads and disk must not grow (tools/soak.py says how that is decided). The samples are
+# uploaded, so that a run can be plotted.
+on:
+  schedule:
+    - cron: "23 4 * * 6"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes to run"
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p ferroreport-cli
+      - name: The checks tell a leak from a flat server
+        run: python3 tools/soak.py --self-test
+      - name: Keep the server busy
+        env:
+          MINUTES: ${{ inputs.minutes || '30' }}
+        run: python3 tools/soak.py --minutes "$MINUTES" --json soak.json
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: soak
+          path: soak.json

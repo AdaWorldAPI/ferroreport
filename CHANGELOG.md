@@ -6,6 +6,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- **`ferroreport serve` keeps less memory after many reports** (#97), where it is built with the
+  GNU C library (`cargo install` on most Linux distributions; the downloads and the Docker image
+  use another one): freed memory stayed in up to 8 arenas per processor, so a server that needed
+  20 MB went over 700 MB in six minutes of load. It now uses one arena per processor, at least
+  two, and gives large blocks back at once. The library's own settings (`MALLOC_ARENA_MAX`,
+  `MALLOC_MMAP_THRESHOLD_`) are respected.
+- `ferroreport_renders_in_flight` no longer counts forever a render that ended in an internal
+  error (#97).
+- `tools/soak.py` keeps the server busy for minutes with every fixture, format and way to ask, and
+  fails when memory, open files, threads or disk grow; it runs once a week in CI (#97).
 - A PDF417 barcode with `minColumns="0"` no longer ends in an internal error: it has one column at
   least.
 

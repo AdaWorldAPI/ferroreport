@@ -593,7 +593,10 @@ psql -At -c "select row_to_json(s) from sales s" | { echo '{"params": {"YEAR": 2
         Sin un lugar donde escribir, los documentos de más de <code>--spool-memory</code> se responden con <code>507</code>.</p>
       <p>Estas promesas se comprueban en cada cambio con <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/http_check.py"><code>tools/http_check.py</code></a>:
         un millón de filas, 50 clientes a la vez, un cliente que se va a la mitad, una fila incorrecta en cada modo, y los mismos bytes que la línea
-        de comandos para cada reporte de prueba.</p>
+        de comandos para cada reporte de prueba. Una vez por semana <a href="https://github.com/cristianEncarnacion/ferroreport/blob/main/tools/soak.py"><code>tools/soak.py</code></a> mantiene el servidor
+        ocupado media hora con reportes de todo tipo y comprueba que su memoria, archivos abiertos, hilos y disco no crecen. Compilado
+        para Linux con la biblioteca C de GNU, el servidor usa una arena de memoria por procesador (dos como mínimo), para quedarse
+        cerca de lo que necesita; define <code>MALLOC_ARENA_MAX</code> para elegir otro número.</p>
 
       <h2 id="js">JavaScript</h2>
       <p>Para Node.js 18+, Deno, Bun y navegadores. El motor es WebAssembly: sin compilación nativa, sin JVM.</p>

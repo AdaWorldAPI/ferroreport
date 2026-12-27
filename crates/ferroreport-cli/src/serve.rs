@@ -451,6 +451,23 @@ impl Metrics {
     }
 }
 
+/// A render counted in `ferroreport_renders_in_flight` until this is dropped, which happens
+/// even when the render panics.
+struct InFlight<'a>(&'a Metrics);
+
+impl InFlight<'_> {
+    fn start(metrics: &Metrics) -> InFlight<'_> {
+        metrics.in_flight.fetch_add(1, Ordering::Relaxed);
+        InFlight(metrics)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What the workers share.
 pub struct State {
     pub cfg: Config,
@@ -1205,10 +1222,11 @@ fn answer(state: &Arc<State>, req: &mut Request, stream: &mut Option<Streamed>, 
                     Err((status, message)) => notes.fail(status, message),
                 };
             }
-            m.in_flight.fetch_add(1, Ordering::Relaxed);
             let started = Instant::now();
-            let result = respond_whole(state, &job, &body, if lines { Some(&mut reader) } else { None });
-            m.in_flight.fetch_sub(1, Ordering::Relaxed);
+            let result = {
+                let _running = InFlight::start(m);
+                respond_whole(state, &job, &body, if lines { Some(&mut reader) } else { None })
+            };
             m.render_micros.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
             m.durations.record(job.format, started.elapsed());
             match result {
@@ -1242,8 +1260,36 @@ pub fn check(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps the memory of a server that has been busy for a long time close to what it uses.
+///
+/// The GNU C library gives threads memory from up to 8 arenas per processor, and an arena keeps
+/// most of what was freed in it. Renders move from thread to thread, so each arena ends up with
+/// room for the largest report it has seen: a server using 20 MB held 800 MB after ten thousand
+/// reports, and was still growing (`tools/soak.py`). One arena per processor (two at least) is
+/// as fast, and blocks of 256 KB or more go straight back to the system (without this, the
+/// library stops doing so after the first large one). Its own settings for both, `MALLOC_ARENA_MAX`
+/// and `MALLOC_MMAP_THRESHOLD_`, are respected. Other systems, and the static Linux binaries of
+/// the releases (musl), do not work this way.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_arenas() {
+    let arenas = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 1024));
+    for (variable, option, value) in [
+        ("MALLOC_ARENA_MAX", libc::M_ARENA_MAX, arenas as libc::c_int),
+        ("MALLOC_MMAP_THRESHOLD_", libc::M_MMAP_THRESHOLD, 256 * 1024),
+    ] {
+        if std::env::var_os(variable).is_none() {
+            // SAFETY: `mallopt` takes two integers and may be called at any time.
+            unsafe { libc::mallopt(option, value) };
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn limit_arenas() {}
+
 pub fn run(cfg: Config) -> Result<(), Box<dyn std::error::Error>> {
     check(&cfg)?;
+    limit_arenas();
     let listener = std::net::TcpListener::bind(&cfg.addr).map_err(|e| format!("{}: {e}", cfg.addr))?;
     // Answers leave as soon as they are written. Without this the system holds the end of a
     // response back until the client acknowledges its start, which a client puts off for
@@ -1582,6 +1628,18 @@ mod tests {
         // Another client is not affected, and the minute starts over.
         assert!(limiter.allow(b, 3, t0).is_ok());
         assert!(limiter.allow(a, 3, t0 + std::time::Duration::from_secs(61)).is_ok());
+    }
+
+    #[test]
+    fn a_render_that_panics_is_not_in_flight_any_more() {
+        let metrics = Metrics::default();
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _running = InFlight::start(&metrics);
+            assert_eq!(metrics.in_flight.load(Ordering::Relaxed), 1);
+            std::panic::resume_unwind(Box::new("a bug"));
+        }));
+        assert!(ended.is_err());
+        assert_eq!(metrics.in_flight.load(Ordering::Relaxed), 0);
     }
 
     #[test]

@@ -52,6 +52,10 @@ tokio = { version = "1", features = ["rt", "net"], optional = true }
 tokio-util = { version = "0.7", features = ["compat"], optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
 
+# `serve` limits the arenas of the GNU C library (`limit_arenas`); already there for socket2.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [features]
 default = ["db"]
 db = ["dep:rusqlite", "dep:postgres", "dep:tokio-postgres-rustls", "dep:rustls", "dep:webpki-roots", "dep:rust_decimal", "dep:mysql", "dep:tiberius", "dep:tokio", "dep:tokio-util", "dep:futures-util"]
