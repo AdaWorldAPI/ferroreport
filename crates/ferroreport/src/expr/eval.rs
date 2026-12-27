@@ -206,6 +206,9 @@ pub fn eval(expr: &Expr, scope: &dyn Scope, env: &EvalEnv) -> Result<Value> {
     }
 }
 
+/// The most rows `new JREmptyDataSource(n)` gives.
+const MAX_EMPTY_ROWS: usize = 1_000_000;
+
 /// The Java class a value would have.
 fn java_class(v: &Value) -> &'static str {
     match v {
@@ -936,6 +939,10 @@ fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
         },
         "JREmptyDataSource" => {
             let n = if args.is_empty() { 1 } else { int_arg(&args, 0, &what)?.max(0) as usize };
+            // The rows are made at once: a count out of all measure is an error, not a crash.
+            if n > MAX_EMPTY_ROWS {
+                return Err(Error::Limit(format!("{what}: {n} rows are more than {MAX_EMPTY_ROWS}")));
+            }
             let rows = vec![serde_json::Value::Object(Default::default()); n];
             Value::Json(std::sync::Arc::new(serde_json::Value::Array(rows)))
         }
