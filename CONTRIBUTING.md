@@ -57,13 +57,20 @@ cargo fmt
 ## Comparing against JasperReports
 
 You need a JDK (17 or newer) and a directory with the JasperReports 6.x jars and their
-dependencies, including `jasperreports-fonts` (the DejaVu families). Then:
+dependencies, including `jasperreports-fonts` (the DejaVu families); `tools/oracle/pom.xml` lists
+them, for Maven to download. Then:
 
 ```bash
+mvn -f tools/oracle/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/jars
 cargo build --release
 JASPER_LIB=/path/to/jars python3 tools/compare.py            # all fixtures
 JASPER_LIB=/path/to/jars python3 tools/compare.py --only 02  # one fixture
+JASPER_LIB=/path/to/jars python3 tools/compare.py --explain  # and the words that moved, as text
 ```
+
+No Java at hand? The JasperReports workflow (`.github/workflows/jasper.yml`) runs all of it on
+every pull request, and on any branch named `jasper/<something>`: its log names each fixture that
+differs and the words that moved, and its `jasper` artifact has the pictures.
 
 Results and diff images (red: only in Jasper, blue: only in ferroreport) are written to
 `target/compare/`. When a new fixture matches, record its page count in `expected.json` so

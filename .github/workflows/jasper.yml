@@ -72,6 +72,13 @@ jobs:
           cat compare.txt
           { echo '```'; cat compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Compare their XLSX and CSV
+        if: ${{ !cancelled() && !inputs.only }}
+        env:
+          JASPER_LIB: ${{ github.workspace }}/target/jasper-lib
+        run: |
+          export ORACLE_JAVA_GROOVY="$JAVA_HOME_17_X64/bin/java"
+          python3 tools/compare_sheets.py
       - if: failure()
         uses: actions/upload-artifact@v5
         with:

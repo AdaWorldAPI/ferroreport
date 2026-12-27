@@ -6,6 +6,11 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- **JasperReports in CI**: a workflow renders every fixture with JasperReports 6.20.6 and with
+  ferroreport on each pull request and compares them (pages pixel by pixel, XLSX and CSV byte by
+  byte). `tools/oracle/pom.xml` lists the jars, and `tools/compare.py --explain` names the words
+  that moved.
+
 ## 1.11.0
 
 Native Office charts (opt-in), alternative text on pictures, and charts that describe

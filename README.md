@@ -637,7 +637,9 @@ chart, XChart, a generic element).
 `tools/compare.py` renders every template in `fixtures/` with JasperReports 6.20.6 and with
 ferroreport, rasterizes both PDFs and compares them pixel by pixel. A fixture matches when fewer
 than 0.15% of the inked pixels differ (font anti-aliasing noise); most match exactly. Today all
-51 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹). Barcode geometry is also checked bar by bar against barcode4j itself
+91 comparable fixtures match (07-groovy with a Java 17 runtime, see ¹), and the
+[JasperReports workflow](.github/workflows/jasper.yml) runs the comparison, against JasperReports
+itself, on every pull request. Barcode geometry is also checked bar by bar against barcode4j itself
 (`crates/ferroreport/tests/barcode4j.rs`) and against Barbecue (`crates/ferroreport/tests/data/barbecue.txt`: 115
 barcodes of every type as Barbecue draws them for JasperReports).
 
@@ -763,6 +765,8 @@ not compared with Jasper's.
 | 94-group-time-page-footer | Nested groups whose pages end between a group's footer and the next header, before the outer group's footer and inside a group, with a page footer showing each group's total with `evaluationTime="Group"` and the values where the page ends | identical (6.20.6 and 7.1.1) |
 | 95-tall-title-band-move | A 230-point title followed by a 280-point detail band holding a table as tall: the band starts on the next page instead of splitting under the title, and its table runs on over the pages after | identical (6.20.6 and 7.1.1) |
 | 96-html-empty-paragraphs | HTML text with empty paragraphs (`<p></p>`, before, between and after text, inside a `<div>`, left open), repeated and trailing `<br/>`s, a text that is one line break, and the same after and inside lists, stretching | identical (6.20.6) |
+| 97-frame-draw-borders | Frames with padding and `borderSplitType="DrawBorders"` that split over three pages: the top and bottom borders are drawn on every piece | identical (6.20.6) |
+| 98-frame-continuation | A row whose framed text goes on over the next page: the gap under the frame is kept there | identical (6.20.6) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,
@@ -781,9 +785,10 @@ which JasperReports ignores), so only the page count is compared; the parts of t
 not hyphenated are identical.
 
 To run it yourself you need a JDK and the JasperReports jars (`jasperreports`,
-`jasperreports-fonts` and their dependencies) in one directory:
+`jasperreports-fonts` and their dependencies) in one directory, which Maven can fill:
 
 ```bash
+mvn -f tools/oracle/pom.xml dependency:copy-dependencies -DoutputDirectory=/path/to/jars
 cargo build --release
 JASPER_LIB=/path/to/jars python3 tools/compare.py      # diff images land in target/compare/
 JASPER_LIB=/path/to/jars python3 tools/compare_sheets.py   # XLSX and CSV
