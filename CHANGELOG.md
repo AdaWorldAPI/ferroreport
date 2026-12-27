@@ -31,6 +31,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   made more pages), and the footers go under the last band's own height, not right under its last
   text, so the page can be a few points taller than in 1.11.0. Fixtures 101 and 102 compare both
   with JasperReports.
+- A PDF417 barcode with `minColumns="0"` no longer stops the render with a panic.
 - Rust: `XlsxColumns::for_pages(height)` finds frozen panes on every page for code that makes the two
   passes itself; `pagination::UNPAGED_HEIGHT` is deprecated and unused.
 
